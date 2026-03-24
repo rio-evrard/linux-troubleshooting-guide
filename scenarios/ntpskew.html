@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Clock skew / NTP broken &mdash; Linux Troubleshooting Guide</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header>
+  <a href="/" class="logo"><div class="logo-mark">LT</div>Linux<span>Troubleshooting</span></a>
+  <nav><a class="nav-back" href="/">&#8592; All scenarios</a></nav>
+</header>
+<div class="scenario-page">
+  <div class="scenario-page-header">
+    <div class="scenario-page-icon" style="background:rgba(46,196,182,.15)">🕐</div>
+    <div>
+      <div class="scenario-page-title">Clock skew / NTP broken</div>
+      <div class="scenario-page-tag">service &middot; 5 steps &middot; Ubuntu / AWS EC2</div>
+    </div>
+  </div>
+  <div class="stepper-progress"><div class="sp active" onclick="goStep(0)"></div><div class="sp" onclick="goStep(1)"></div><div class="sp" onclick="goStep(2)"></div><div class="sp" onclick="goStep(3)"></div><div class="sp" onclick="goStep(4)"></div></div>
+  <div id="steps"><div class="step-panel visible" id="step-0"><span class="step-badge sb-investigate">Step 1 — Understand</span><div class="step-title">Recognise clock skew symptoms</div><div class="step-subtitle">Clock skew causes SSL failures, AWS auth rejections, and log timestamps that do not match.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">Check the system clock first whenever you see unexplained SSL or auth failures.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Check the system time</div><div class="term"><span class="t-p">$ </span><span class="t-c">date</span>
+<span class="t-w">Sun Mar 22 <span class="t-h">09:15:33</span> UTC 2026</span>
+<span class="t-cm"># Compare to a time source:</span>
+<span class="t-p">$ </span><span class="t-c">curl -s --head http://worldtimeapi.org/api/ip | grep Date</span>
+<span class="t-h">Date: Sun, 22 Mar 2026 14:15:34 GMT</span><span class="t-cm">  ← 5 hours off!</span></div></div><div class="sub-step"><div class="sub-step-title">Check NTP sync status</div><div class="term"><span class="t-p">$ </span><span class="t-c">timedatectl</span>
+<span class="t-e">NTP service: <span class="t-h">inactive</span></span>
+<span class="t-e">NTP synchronized: <span class="t-h">no</span></span></div><div class="look-box"><div class="look-lbl">What clock skew breaks</div><div class="look-item"><span class="look-dot" style="background:#f05c5c"></span>SSL/TLS: certs appear expired if clock is hours behind</div><div class="look-item"><span class="look-dot" style="background:#f05c5c"></span>AWS API calls: rejected if clock differs from AWS by more than 5 minutes</div><div class="look-item"><span class="look-dot" style="background:#4f8ef7"></span>Log correlation: timestamps on different servers will not align</div></div></div></div><div class="tip-box">"System is 5 hours behind. That explains the SSL failures — certificates issued at 14:00 appear to be from the future when the system thinks it is 09:00."</div></div><div class="step-panel" id="step-1"><span class="step-badge sb-diagnose">Step 2 — Check logs</span><div class="step-title">Find why NTP stopped working</div><div class="step-subtitle">Check timesyncd logs and which NTP servers are configured.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Check timesyncd logs</div><div class="term"><span class="t-p">$ </span><span class="t-c">journalctl -u systemd-timesyncd -n 20</span>
+<span class="t-e">systemd-timesyncd: <span class="t-h">Server 192.168.99.1 does not respond</span></span>
+<span class="t-e">systemd-timesyncd: Failed to contact any NTP server</span></div></div><div class="sub-step"><div class="sub-step-title">Check which NTP server is configured</div><div class="term"><span class="t-p">$ </span><span class="t-c">cat /etc/systemd/timesyncd.conf</span>
+<span class="t-e">NTP=<span class="t-h">192.168.99.1</span></span><span class="t-cm">  ← invalid/unreachable NTP server</span>
+<span class="t-o">#FallbackNTP=ntp.ubuntu.com</span></div></div><div class="sub-step"><div class="sub-step-title">Test if the AWS NTP server is reachable</div><div class="term"><span class="t-p">$ </span><span class="t-c">nc -uvz 169.254.169.123 123</span>
+<span class="t-ok">Connection to 169.254.169.123 123 port [udp/ntp] succeeded!</span></div></div></div><div class="info-box">On AWS EC2, use 169.254.169.123 as the NTP server. It is always available on EC2, requires no internet access, and is the recommended source.</div></div><div class="step-panel" id="step-2"><span class="step-badge sb-diagnose">Step 3 — Confirm</span><div class="step-title">Verify the current offset is large</div><div class="step-subtitle"></div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Check offset details</div><div class="term"><span class="t-p">$ </span><span class="t-c">timedatectl timesync-status</span>
+<span class="t-e">(no time sync data available)</span><span class="t-cm">  ← confirms NTP has not synced</span></div></div></div></div><div class="step-panel" id="step-3"><span class="step-badge sb-fix">Step 4 — Fix</span><div class="step-title">Set correct NTP server and sync now</div><div class="step-subtitle">Fix the config, enable timesyncd, then force an immediate sync.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">For large offsets, timesyncd will not step the clock automatically — use ntpdate to force a one-time correction.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Fix timesyncd config</div><div class="term"><span class="t-p">$ </span><span class="t-c">cp /etc/systemd/timesyncd.conf /etc/systemd/timesyncd.conf.bak</span>
+<span class="t-p">$ </span><span class="t-c">nano /etc/systemd/timesyncd.conf</span>
+<span class="t-ok">NTP=169.254.169.123</span>
+<span class="t-ok">FallbackNTP=ntp.ubuntu.com</span>
+
+<span class="t-p">$ </span><span class="t-c">systemctl enable --now systemd-timesyncd</span>
+<span class="t-p">$ </span><span class="t-c">timedatectl set-ntp true</span></div></div><div class="sub-step"><div class="sub-step-title">Force immediate sync for large offsets</div><div class="term"><span class="t-p">$ </span><span class="t-c">systemctl stop systemd-timesyncd</span>
+<span class="t-p">$ </span><span class="t-c">ntpdate -u 169.254.169.123</span>
+<span class="t-ok">step time server offset +18032.142s</span>
+<span class="t-p">$ </span><span class="t-c">systemctl start systemd-timesyncd</span></div></div></div></div><div class="step-panel" id="step-4"><span class="step-badge sb-verify">Step 5 — Verify</span><div class="step-title">Confirm time is correct and synced</div><div class="step-subtitle"></div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Confirm sync status and time</div><div class="term"><span class="t-p">$ </span><span class="t-c">timedatectl</span>
+<span class="t-ok">Local time: Sun 2026-03-22 <span class="t-h">14:15:38</span> UTC</span>
+<span class="t-ok">NTP service: <span class="t-h">active</span></span>
+<span class="t-ok">NTP synchronized: <span class="t-h">yes</span></span>
+
+<span class="t-p">$ </span><span class="t-c">curl -sv https://example.com 2>&1 | grep "SSL certificate verify"</span>
+<span class="t-ok">*  SSL certificate verify ok.</span></div></div></div><div class="say-box"><div class="say-lbl">Closing summary</div><div class="say-txt">"Clock synced, SSL working. Root cause: timesyncd was using an invalid NTP server. Fixed to AWS NTP 169.254.169.123."</div></div></div></div>
+  <div class="step-nav">
+    <button id="btn-prev" onclick="prevStep()" disabled>&#8592; Back</button>
+    <span class="step-counter" id="counter">1 / 5</span>
+    <button id="btn-next" class="primary" onclick="nextStep()">Next &#8594;</button>
+  </div>
+  <div class="scenario-nav"><a class="prev" href="fdlimits.html"><span>&#8592;</span><div><div class="sn-hint">Previous</div><div class="sn-label">File descriptor limits exhausted</div></div></a><a class="next" href="lvmresize.html"><div><div class="sn-hint">Next</div><div class="sn-label">LVM not extended after EBS resize</div></div><span>&#8594;</span></a></div>
+</div>
+<footer>
+  <div>Linux Troubleshooting Guide &mdash; Ubuntu / AWS EC2</div>
+  <div>Scenario 13 of 20</div>
+</footer>
+<script>
+const TOTAL=5;let cur=0;
+function goStep(n){document.getElementById('step-'+cur).classList.remove('visible');cur=n;document.getElementById('step-'+cur).classList.add('visible');upd();window.scrollTo({top:0,behavior:'smooth'});}
+function nextStep(){if(cur<TOTAL-1)goStep(cur+1);}
+function prevStep(){if(cur>0)goStep(cur-1);}
+function upd(){
+  document.querySelectorAll('.sp').forEach((b,i)=>{b.classList.remove('active','done');if(i<cur)b.classList.add('done');else if(i===cur)b.classList.add('active');});
+  document.getElementById('counter').textContent=(cur+1)+' / '+TOTAL;
+  document.getElementById('btn-prev').disabled=cur===0;
+  const nb=document.getElementById('btn-next');
+  if(cur===TOTAL-1){nb.textContent='Done ✓';nb.classList.remove('primary');}else{nb.textContent='Next →';nb.classList.add('primary');}
+}
+upd();
+</script>
+</body>
+</html>

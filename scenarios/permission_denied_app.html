@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>App permission denied on file or directory &mdash; Linux Troubleshooting Guide</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header>
+  <a href="/" class="logo"><div class="logo-mark">LT</div>Linux<span>Troubleshooting</span></a>
+  <nav><a class="nav-back" href="/">&#8592; All scenarios</a></nav>
+</header>
+<div class="scenario-page">
+  <div class="scenario-page-header">
+    <div class="scenario-page-icon" style="background:rgba(240,92,92,.15)">🚫</div>
+    <div>
+      <div class="scenario-page-title">App permission denied on file or directory</div>
+      <div class="scenario-page-tag">access &middot; 5 steps &middot; Ubuntu / AWS EC2</div>
+    </div>
+  </div>
+  <div class="stepper-progress"><div class="sp active" onclick="goStep(0)"></div><div class="sp" onclick="goStep(1)"></div><div class="sp" onclick="goStep(2)"></div><div class="sp" onclick="goStep(3)"></div><div class="sp" onclick="goStep(4)"></div></div>
+  <div id="steps"><div class="step-panel visible" id="step-0"><span class="step-badge sb-investigate">Step 1 — Understand</span><div class="step-title">Read the exact permission error</div><div class="step-subtitle">Before touching chmod, understand who the process runs as and who owns the file.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">Never jump to chmod 777. Always diagnose the mismatch first.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Find the permission error in logs</div><div class="term"><span class="t-p">$ </span><span class="t-c">journalctl -u myapp -n 20 | grep -i "permission\|denied\|EACCES"</span>
+<span class="t-e">node[4821]: EACCES: <span class="t-h">permission denied, open '/var/app/uploads/photo.jpg'</span></span>
+<span class="t-e">gunicorn: PermissionError: [Errno 13] <span class="t-h">Permission denied: '/var/log/app/app.log'</span></span></div></div><div class="sub-step"><div class="sub-step-title">The three questions to answer first</div><div class="look-box"><div class="look-lbl">Answer before touching any permissions</div><div class="look-item"><span class="look-dot" style="background:#f05c5c"></span>1. What user does the process run as?</div><div class="look-item"><span class="look-dot" style="background:#f0a04a"></span>2. What user owns the file or directory?</div><div class="look-item"><span class="look-dot" style="background:#4f8ef7"></span>3. What are the current permissions?</div></div></div></div><div class="tip-box">"I never reach for chmod 777 — that is a security hole. I need to find the mismatch: who is the process and who owns the file."</div></div><div class="step-panel" id="step-1"><span class="step-badge sb-diagnose">Step 2 — Check logs</span><div class="step-title">Identify the process user and file ownership</div><div class="step-subtitle"></div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Find what user the service runs as</div><div class="term"><span class="t-p">$ </span><span class="t-c">systemctl show myapp | grep "^User="</span>
+<span class="t-o">User=<span class="t-h">www-data</span></span>
+
+<span class="t-p">$ </span><span class="t-c">ps aux | grep myapp | grep -v grep | awk '{print $1}'</span>
+<span class="t-o"><span class="t-h">www-data</span></span></div></div><div class="sub-step"><div class="sub-step-title">Check ownership and permissions on the path</div><div class="term"><span class="t-p">$ </span><span class="t-c">ls -la /var/app/</span>
+<span class="t-e">drwxr-xr-x  <span class="t-h">deploy</span>  deploy  uploads</span><span class="t-cm">  ← owned by deploy, not www-data</span>
+
+<span class="t-p">$ </span><span class="t-c">ls -la /var/log/app/</span>
+<span class="t-e">drwxr-x--- <span class="t-h">root</span>  root</span><span class="t-cm">  ← root only, www-data cannot write</span></div></div></div></div><div class="step-panel" id="step-2"><span class="step-badge sb-diagnose">Step 3 — Trace the full path</span><div class="step-title">Use namei to check every directory in the path</div><div class="step-subtitle">A directory with wrong permissions blocks access even if the file itself is fine.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Trace the full permission chain</div><div class="term"><span class="t-p">$ </span><span class="t-c">namei -l /var/app/uploads/photo.jpg</span>
+<span class="t-o"> dr-xr-xr-x root   root   /</span>
+<span class="t-o"> drwxr-xr-x root   root   var</span>
+<span class="t-e"> drwxr-x--- <span class="t-h">deploy</span>  deploy  app</span><span class="t-cm">  ← www-data cannot enter this dir!</span>
+<span class="t-o"> drwxr-xr-x deploy deploy  uploads</span>
+<span class="t-o"> -rw-r--r-- deploy deploy  photo.jpg</span></div><div class="info-box">namei -l shows every directory in the path. www-data cannot enter /var/app because it is 750 owned by deploy, blocking everything below it.</div></div></div></div><div class="step-panel" id="step-3"><span class="step-badge sb-fix">Step 4 — Fix</span><div class="step-title">Fix the ownership or group — use the least privilege</div><div class="step-subtitle"></div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Option A — add service user to the file group</div><div class="term"><span class="t-p">$ </span><span class="t-c">usermod -aG deploy www-data</span>
+<span class="t-cm"># Restart the service for group change to take effect:</span>
+<span class="t-p">$ </span><span class="t-c">systemctl restart myapp</span></div></div><div class="sub-step"><div class="sub-step-title">Option B — chown the directory to the service user</div><div class="term"><span class="t-p">$ </span><span class="t-c">chown -R www-data:www-data /var/app/uploads</span>
+<span class="t-p">$ </span><span class="t-c">chown www-data:www-data /var/log/app</span>
+<span class="t-p">$ </span><span class="t-c">chmod 755 /var/log/app</span></div></div></div><div class="warn-box">Avoid chmod 777 — it makes files world-writable. 755 (owner rwx, everyone rx) is the maximum for most app directories.</div></div><div class="step-panel" id="step-4"><span class="step-badge sb-verify">Step 5 — Verify</span><div class="step-title">Test access as the service user</div><div class="step-subtitle"></div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Test file access as the service user</div><div class="term"><span class="t-p">$ </span><span class="t-c">sudo -u www-data touch /var/app/uploads/test.txt</span>
+<span class="t-ok">(success)</span>
+
+<span class="t-p">$ </span><span class="t-c">sudo -u www-data ls /var/log/app/</span>
+<span class="t-ok">(success)</span>
+
+<span class="t-p">$ </span><span class="t-c">systemctl restart myapp</span>
+<span class="t-p">$ </span><span class="t-c">journalctl -u myapp -n 10 | grep -i "permission"</span>
+<span class="t-ok">(no permission errors)</span></div></div></div><div class="say-box"><div class="say-lbl">Closing summary</div><div class="say-txt">"Service running clean, no permission errors. Root cause: /var/app was 750 owned by deploy, so www-data could not traverse into it. Fixed by adding www-data to the deploy group."</div></div></div></div>
+  <div class="step-nav">
+    <button id="btn-prev" onclick="prevStep()" disabled>&#8592; Back</button>
+    <span class="step-counter" id="counter">1 / 5</span>
+    <button id="btn-next" class="primary" onclick="nextStep()">Next &#8594;</button>
+  </div>
+  <div class="scenario-nav"><a class="prev" href="env_var_missing.html"><span>&#8592;</span><div><div class="sn-hint">Previous</div><div class="sn-label">App fails — missing environment variable</div></div></a><a class="next" href="swap_exhausted.html"><div><div class="sn-hint">Next</div><div class="sn-label">Swap space exhausted</div></div><span>&#8594;</span></a></div>
+</div>
+<footer>
+  <div>Linux Troubleshooting Guide &mdash; Ubuntu / AWS EC2</div>
+  <div>Scenario 19 of 20</div>
+</footer>
+<script>
+const TOTAL=5;let cur=0;
+function goStep(n){document.getElementById('step-'+cur).classList.remove('visible');cur=n;document.getElementById('step-'+cur).classList.add('visible');upd();window.scrollTo({top:0,behavior:'smooth'});}
+function nextStep(){if(cur<TOTAL-1)goStep(cur+1);}
+function prevStep(){if(cur>0)goStep(cur-1);}
+function upd(){
+  document.querySelectorAll('.sp').forEach((b,i)=>{b.classList.remove('active','done');if(i<cur)b.classList.add('done');else if(i===cur)b.classList.add('active');});
+  document.getElementById('counter').textContent=(cur+1)+' / '+TOTAL;
+  document.getElementById('btn-prev').disabled=cur===0;
+  const nb=document.getElementById('btn-next');
+  if(cur===TOTAL-1){nb.textContent='Done ✓';nb.classList.remove('primary');}else{nb.textContent='Next →';nb.classList.add('primary');}
+}
+upd();
+</script>
+</body>
+</html>

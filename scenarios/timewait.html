@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TIME_WAIT socket exhaustion &mdash; Linux Troubleshooting Guide</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header>
+  <a href="/" class="logo"><div class="logo-mark">LT</div>Linux<span>Troubleshooting</span></a>
+  <nav><a class="nav-back" href="/">&#8592; All scenarios</a></nav>
+</header>
+<div class="scenario-page">
+  <div class="scenario-page-header">
+    <div class="scenario-page-icon" style="background:rgba(79,142,247,.15)">⏳</div>
+    <div>
+      <div class="scenario-page-title">TIME_WAIT socket exhaustion</div>
+      <div class="scenario-page-tag">network &middot; 5 steps &middot; Ubuntu / AWS EC2</div>
+    </div>
+  </div>
+  <div class="stepper-progress"><div class="sp active" onclick="goStep(0)"></div><div class="sp" onclick="goStep(1)"></div><div class="sp" onclick="goStep(2)"></div><div class="sp" onclick="goStep(3)"></div><div class="sp" onclick="goStep(4)"></div></div>
+  <div id="steps"><div class="step-panel visible" id="step-0"><span class="step-badge sb-investigate">Step 1 — Understand</span><div class="step-title">Spot TIME_WAIT exhaustion</div><div class="step-subtitle">When TIME_WAIT sockets exhaust the ephemeral port range, new connections fail.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Check the socket summary</div><div class="term"><span class="t-p">$ </span><span class="t-c">ss -s</span>
+<span class="t-o">TCP: <span class="t-h">32714</span></span>
+<span class="t-e">   estab 142, <span class="t-h">timewait 32568</span></span>
+
+<span class="t-p">$ </span><span class="t-c">cat /proc/sys/net/ipv4/ip_local_port_range</span>
+<span class="t-w">32768   60999</span><span class="t-cm">  ← only 28231 ports. 32k TIME_WAIT = exhausted!</span></div><div class="look-box"><div class="look-lbl">What TIME_WAIT means</div><div class="look-item"><span class="look-dot" style="background:#4f8ef7"></span>Normal: closed TCP connections hold the port for 60s before reuse</div><div class="look-item"><span class="look-dot" style="background:#f05c5c"></span>Problem: 32k sockets against 28k available ports = new connections fail</div><div class="look-item"><span class="look-dot" style="background:#f0a04a"></span>Symptom: "Cannot assign requested address" on outbound connections</div></div></div><div class="sub-step"><div class="sub-step-title">Confirm connections are failing</div><div class="term"><span class="t-p">$ </span><span class="t-c">curl http://api-backend/health</span>
+<span class="t-e">curl: (99) <span class="t-h">Cannot assign requested address</span></span></div></div></div></div><div class="step-panel" id="step-1"><span class="step-badge sb-diagnose">Step 2 — Check logs</span><div class="step-title">Find what is generating so many short-lived connections</div><div class="step-subtitle"></div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Find where the TIME_WAIT sockets are going</div><div class="term"><span class="t-p">$ </span><span class="t-c">ss -tan state time-wait | awk '{print $5}' | cut -d: -f1 | sort | uniq -c | sort -rn | head</span>
+<span class="t-h">28902  10.0.2.100</span><span class="t-cm">  ← almost all to one backend IP</span></div></div><div class="sub-step"><div class="sub-step-title">Check if HTTP keep-alive is disabled</div><div class="term"><span class="t-p">$ </span><span class="t-c">curl -v http://10.0.2.100/api/ 2>&1 | grep -i "connection:"</span>
+<span class="t-e">< Connection: <span class="t-h">close</span></span><span class="t-cm">  ← server closes connection after every request</span></div><div class="info-box">"Connection: close" means every request creates a new TCP connection. Under load, sockets accumulate faster than the 60s timeout clears them.</div></div></div></div><div class="step-panel" id="step-2"><span class="step-badge sb-diagnose">Step 3 — Confirm</span><div class="step-title">Check current kernel TCP settings</div><div class="step-subtitle"></div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Check key TCP settings</div><div class="term"><span class="t-p">$ </span><span class="t-c">sysctl net.ipv4.tcp_tw_reuse</span>
+<span class="t-e">net.ipv4.tcp_tw_reuse = <span class="t-h">0</span></span><span class="t-cm">  ← reuse disabled</span>
+
+<span class="t-p">$ </span><span class="t-c">sysctl net.ipv4.ip_local_port_range</span>
+<span class="t-w">net.ipv4.ip_local_port_range = 32768  60999</span><span class="t-cm">  ← narrow range</span></div></div></div><div class="warn-box">Do not use tcp_tw_recycle — it was removed in Linux 4.12 and causes packet drops behind NAT. tcp_tw_reuse is the safe modern alternative.</div></div><div class="step-panel" id="step-3"><span class="step-badge sb-fix">Step 4 — Fix</span><div class="step-title">Enable tcp_tw_reuse, widen port range, enable keep-alive</div><div class="step-subtitle">Three complementary fixes. The keep-alive fix has the biggest long-term impact.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Enable tcp_tw_reuse and widen the port range</div><div class="term"><span class="t-p">$ </span><span class="t-c">cat >> /etc/sysctl.conf << EOF</span>
+<span class="t-ok">net.ipv4.tcp_tw_reuse = 1</span>
+<span class="t-ok">net.ipv4.ip_local_port_range = 1024 65535</span>
+<span class="t-ok">EOF</span>
+
+<span class="t-p">$ </span><span class="t-c">sysctl -p</span>
+<span class="t-ok">net.ipv4.tcp_tw_reuse = 1</span>
+<span class="t-ok">net.ipv4.ip_local_port_range = 1024  65535</span></div></div><div class="sub-step"><div class="sub-step-title">Enable upstream keep-alive in nginx</div><div class="term"><span class="t-p">$ </span><span class="t-c">nano /etc/nginx/conf.d/upstream.conf</span>
+<span class="t-ok">upstream backend {</span>
+<span class="t-ok">    server 10.0.2.100:8080;</span>
+<span class="t-ok">    <span class="t-h">keepalive 32;</span></span><span class="t-cm">  ← keep 32 connections alive</span>
+<span class="t-ok">}</span>
+
+<span class="t-cm"># In location block:</span>
+<span class="t-ok">proxy_http_version 1.1;</span>
+<span class="t-ok">proxy_set_header Connection "";</span>
+
+<span class="t-p">$ </span><span class="t-c">nginx -t && systemctl reload nginx</span></div></div></div><div class="tip-box">With keep-alive, nginx reuses existing TCP connections to the backend instead of creating a new one per request. This eliminates most TIME_WAIT sockets at source.</div></div><div class="step-panel" id="step-4"><span class="step-badge sb-verify">Step 5 — Verify</span><div class="step-title">Confirm TIME_WAIT count drops and connections succeed</div><div class="step-subtitle"></div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Watch TIME_WAIT count drop</div><div class="term"><span class="t-p">$ </span><span class="t-c">watch -n2 "ss -s | grep timewait"</span>
+<span class="t-e">timewait 32568</span><span class="t-cm">  ← before</span>
+<span class="t-w">timewait 22000</span>
+<span class="t-ok">timewait <span class="t-h">1840</span></span><span class="t-cm">  ← stabilising — normal!</span></div></div><div class="sub-step"><div class="sub-step-title">Confirm connections succeed</div><div class="term"><span class="t-p">$ </span><span class="t-c">curl http://api-backend/health</span>
+<span class="t-ok">{"status":"ok"}</span><span class="t-cm">  ← no more "Cannot assign requested address"</span></div></div></div><div class="say-box"><div class="say-lbl">Closing summary</div><div class="say-txt">"TIME_WAIT dropped from 32k to ~2k. Three fixes: tcp_tw_reuse=1, port range expanded to 1024-65535, nginx upstream keep-alive enabled."</div></div></div></div>
+  <div class="step-nav">
+    <button id="btn-prev" onclick="prevStep()" disabled>&#8592; Back</button>
+    <span class="step-counter" id="counter">1 / 5</span>
+    <button id="btn-next" class="primary" onclick="nextStep()">Next &#8594;</button>
+  </div>
+  <div class="scenario-nav"><a class="prev" href="readonly.html"><span>&#8592;</span><div><div class="sn-hint">Previous</div><div class="sn-label">Read-only filesystem after crash</div></div></a><a class="next" href="nginx_upstream_timeout.html"><div><div class="sn-hint">Next</div><div class="sn-label">504 Gateway Timeout — slow upstream</div></div><span>&#8594;</span></a></div>
+</div>
+<footer>
+  <div>Linux Troubleshooting Guide &mdash; Ubuntu / AWS EC2</div>
+  <div>Scenario 16 of 20</div>
+</footer>
+<script>
+const TOTAL=5;let cur=0;
+function goStep(n){document.getElementById('step-'+cur).classList.remove('visible');cur=n;document.getElementById('step-'+cur).classList.add('visible');upd();window.scrollTo({top:0,behavior:'smooth'});}
+function nextStep(){if(cur<TOTAL-1)goStep(cur+1);}
+function prevStep(){if(cur>0)goStep(cur-1);}
+function upd(){
+  document.querySelectorAll('.sp').forEach((b,i)=>{b.classList.remove('active','done');if(i<cur)b.classList.add('done');else if(i===cur)b.classList.add('active');});
+  document.getElementById('counter').textContent=(cur+1)+' / '+TOTAL;
+  document.getElementById('btn-prev').disabled=cur===0;
+  const nb=document.getElementById('btn-next');
+  if(cur===TOTAL-1){nb.textContent='Done ✓';nb.classList.remove('primary');}else{nb.textContent='Next →';nb.classList.add('primary');}
+}
+upd();
+</script>
+</body>
+</html>

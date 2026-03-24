@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Certificate expired / TLS errors &mdash; Linux Troubleshooting Guide</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header>
+  <a href="/" class="logo"><div class="logo-mark">LT</div>Linux<span>Troubleshooting</span></a>
+  <nav><a class="nav-back" href="/">&#8592; All scenarios</a></nav>
+</header>
+<div class="scenario-page">
+  <div class="scenario-page-header">
+    <div class="scenario-page-icon" style="background:rgba(50,194,122,.15)">🔒</div>
+    <div>
+      <div class="scenario-page-title">Certificate expired / TLS errors</div>
+      <div class="scenario-page-tag">service &middot; 5 steps &middot; Ubuntu / AWS EC2</div>
+    </div>
+  </div>
+  <div class="stepper-progress"><div class="sp active" onclick="goStep(0)"></div><div class="sp" onclick="goStep(1)"></div><div class="sp" onclick="goStep(2)"></div><div class="sp" onclick="goStep(3)"></div><div class="sp" onclick="goStep(4)"></div></div>
+  <div id="steps"><div class="step-panel visible" id="step-0"><span class="step-badge sb-investigate">Step 1 — Understand</span><div class="step-title">Read the exact TLS error</div><div class="step-subtitle">Each TLS error points to a different cause and fix.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">curl -v shows the full TLS handshake and the exact rejection reason.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Test with curl and read the error</div><div class="term"><span class="t-p">$ </span><span class="t-c">curl -v https://example.com</span>
+<span class="t-e">* SSL certificate problem: <span class="t-h">certificate has expired</span></span>
+<span class="t-e">curl: (60) SSL certificate problem: certificate has expired</span></div><div class="look-box"><div class="look-lbl">Common TLS errors</div><div class="look-item"><span class="look-dot" style="background:#f05c5c"></span>certificate has expired = cert's notAfter date is in the past</div><div class="look-item"><span class="look-dot" style="background:#f05c5c"></span>no alternative certificate subject name matches = wrong hostname (SAN mismatch)</div><div class="look-item"><span class="look-dot" style="background:#f0a04a"></span>self-signed certificate = cert not issued by a trusted CA</div><div class="look-item"><span class="look-dot" style="background:#f0a04a"></span>unable to get local issuer certificate = intermediate cert missing from chain</div></div></div></div><div class="tip-box">"curl -v shows the TLS handshake. The error is usually in the first few lines."</div></div><div class="step-panel" id="step-1"><span class="step-badge sb-diagnose">Step 2 — Inspect the certificate</span><div class="step-title">Check the live cert and the file on disk</div><div class="step-subtitle">The server may be serving an old cert even if a newer one is on disk.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">Check what the server is actually serving, then compare to the file on disk.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Check the cert the server is actually serving</div><div class="term"><span class="t-p">$ </span><span class="t-c">echo | openssl s_client -connect example.com:443 2>/dev/null | openssl x509 -noout -dates</span>
+<span class="t-e">notAfter=<span class="t-h">Dec 01 00:00:00 2023 GMT</span></span><span class="t-cm">  ← expired!</span></div></div><div class="sub-step"><div class="sub-step-title">Check the cert file on disk</div><div class="term"><span class="t-p">$ </span><span class="t-c">openssl x509 -in /etc/ssl/certs/example.com.crt -noout -dates</span>
+<span class="t-ok">notAfter=<span class="t-h">Jun 01 00:00:00 2026 GMT</span></span><span class="t-cm">  ← file is valid!</span></div><div class="info-box">File on disk is valid but server is serving the expired one. nginx was never reloaded after the cert was renewed.</div></div></div><div class="tip-box">"openssl s_client checks what the live server is serving. If that differs from the file on disk, the web server needs a reload."</div></div><div class="step-panel" id="step-2"><span class="step-badge sb-diagnose">Step 3 — Find root cause</span><div class="step-title">Check certbot and the renewal timer</div><div class="step-subtitle">Let's Encrypt certs expire every 90 days. Auto-renewal via certbot.timer must be running.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">Check certbot status and whether the timer is active.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Check certbot and the renewal timer</div><div class="term"><span class="t-p">$ </span><span class="t-c">certbot certificates</span>
+<span class="t-ok">Expiry Date: 2026-06-01 (VALID: 71 days)</span>
+
+<span class="t-p">$ </span><span class="t-c">systemctl status certbot.timer</span>
+<span class="t-e">Active: <span class="t-h">inactive (dead)</span></span><span class="t-cm">  ← auto-renewal disabled!</span></div></div><div class="sub-step"><div class="sub-step-title">Check if a deploy hook exists to reload nginx</div><div class="term"><span class="t-p">$ </span><span class="t-c">ls /etc/letsencrypt/renewal-hooks/deploy/</span>
+<span class="t-e">(empty)</span><span class="t-cm">  ← no hook to reload nginx after renewal</span></div></div></div></div><div class="step-panel" id="step-3"><span class="step-badge sb-fix">Step 4 — Fix</span><div class="step-title">Reload nginx, re-enable renewal, add deploy hook</div><div class="step-subtitle">Three things to fix: reload nginx now, enable the timer, add the deploy hook.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">reload is safer than restart — it applies the new cert without dropping connections.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Reload nginx to serve the new cert</div><div class="term"><span class="t-p">$ </span><span class="t-c">nginx -t</span>
+<span class="t-ok">configuration file syntax is ok</span>
+<span class="t-p">$ </span><span class="t-c">systemctl reload nginx</span></div></div><div class="sub-step"><div class="sub-step-title">Re-enable the certbot timer</div><div class="term"><span class="t-p">$ </span><span class="t-c">systemctl enable --now certbot.timer</span>
+<span class="t-ok">Created symlink ... certbot.timer</span></div></div><div class="sub-step"><div class="sub-step-title">Add a deploy hook so nginx reloads automatically on future renewals</div><div class="term"><span class="t-p">$ </span><span class="t-c">nano /etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh</span>
+<span class="t-ok">#!/bin/bash</span>
+<span class="t-ok">systemctl reload nginx</span>
+
+<span class="t-p">$ </span><span class="t-c">chmod +x /etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh</span></div></div></div></div><div class="step-panel" id="step-4"><span class="step-badge sb-verify">Step 5 — Verify</span><div class="step-title">Confirm the cert is valid and renewal works</div><div class="step-subtitle">Check the live cert and run a dry-run renewal.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">certbot --dry-run proves the renewal pipeline works end-to-end, not just that today's cert is valid.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Confirm live cert is now valid</div><div class="term"><span class="t-p">$ </span><span class="t-c">echo | openssl s_client -connect example.com:443 2>/dev/null | openssl x509 -noout -dates</span>
+<span class="t-ok">notAfter=<span class="t-h">Jun 01 00:00:00 2026 GMT</span></span></div></div><div class="sub-step"><div class="sub-step-title">Test that auto-renewal would succeed</div><div class="term"><span class="t-p">$ </span><span class="t-c">certbot renew --dry-run</span>
+<span class="t-ok">Congratulations, all simulated renewals succeeded.</span></div></div></div><div class="say-box"><div class="say-lbl">Closing summary</div><div class="say-txt">"Cert is valid, serving correctly, dry-run passed. Root cause: nginx was never reloaded after cert renewal, and certbot.timer was inactive."</div></div></div></div>
+  <div class="step-nav">
+    <button id="btn-prev" onclick="prevStep()" disabled>&#8592; Back</button>
+    <span class="step-counter" id="counter">1 / 5</span>
+    <button id="btn-next" class="primary" onclick="nextStep()">Next &#8594;</button>
+  </div>
+  <div class="scenario-nav"><a class="prev" href="dns.html"><span>&#8592;</span><div><div class="sn-hint">Previous</div><div class="sn-label">DNS resolution broken</div></div></a><a class="next" href="cron.html"><div><div class="sn-hint">Next</div><div class="sn-label">Cron job not running</div></div><span>&#8594;</span></a></div>
+</div>
+<footer>
+  <div>Linux Troubleshooting Guide &mdash; Ubuntu / AWS EC2</div>
+  <div>Scenario 7 of 20</div>
+</footer>
+<script>
+const TOTAL=5;let cur=0;
+function goStep(n){document.getElementById('step-'+cur).classList.remove('visible');cur=n;document.getElementById('step-'+cur).classList.add('visible');upd();window.scrollTo({top:0,behavior:'smooth'});}
+function nextStep(){if(cur<TOTAL-1)goStep(cur+1);}
+function prevStep(){if(cur>0)goStep(cur-1);}
+function upd(){
+  document.querySelectorAll('.sp').forEach((b,i)=>{b.classList.remove('active','done');if(i<cur)b.classList.add('done');else if(i===cur)b.classList.add('active');});
+  document.getElementById('counter').textContent=(cur+1)+' / '+TOTAL;
+  document.getElementById('btn-prev').disabled=cur===0;
+  const nb=document.getElementById('btn-next');
+  if(cur===TOTAL-1){nb.textContent='Done ✓';nb.classList.remove('primary');}else{nb.textContent='Next →';nb.classList.add('primary');}
+}
+upd();
+</script>
+</body>
+</html>

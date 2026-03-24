@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Systemd service failed to start &mdash; Linux Troubleshooting Guide</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header>
+  <a href="/" class="logo"><div class="logo-mark">LT</div>Linux<span>Troubleshooting</span></a>
+  <nav><a class="nav-back" href="/">&#8592; All scenarios</a></nav>
+</header>
+<div class="scenario-page">
+  <div class="scenario-page-header">
+    <div class="scenario-page-icon" style="background:rgba(79,142,247,.15)">⚙️</div>
+    <div>
+      <div class="scenario-page-title">Systemd service failed to start</div>
+      <div class="scenario-page-tag">service &middot; 5 steps &middot; Ubuntu / AWS EC2</div>
+    </div>
+  </div>
+  <div class="stepper-progress"><div class="sp active" onclick="goStep(0)"></div><div class="sp" onclick="goStep(1)"></div><div class="sp" onclick="goStep(2)"></div><div class="sp" onclick="goStep(3)"></div><div class="sp" onclick="goStep(4)"></div></div>
+  <div id="steps"><div class="step-panel visible" id="step-0"><span class="step-badge sb-investigate">Step 1 — Understand</span><div class="step-title">Understand the symptoms</div><div class="step-subtitle">Find which service failed and read the inline error.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">Start by listing what failed, then get the status of the specific service.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">List all failed units</div><div class="term"><span class="t-p">$ </span><span class="t-c">systemctl list-units --failed</span>
+<span class="t-e">● nginx.service  loaded <span class="t-h">failed</span> failed</span></div></div><div class="sub-step"><div class="sub-step-title">Get the service status — read the bottom log lines</div><div class="term"><span class="t-p">$ </span><span class="t-c">systemctl status nginx</span>
+<span class="t-e">Active: <span class="t-h">failed</span></span>
+<span class="t-e">nginx[1847]: <span class="t-h">bind() to 0.0.0.0:80 failed (98: Address already in use)</span></span></div><div class="look-box"><div class="look-lbl">What to look for</div><div class="look-item"><span class="look-dot" style="background:#f05c5c"></span>The error message in the last few lines — often tells you everything</div><div class="look-item"><span class="look-dot" style="background:#f0a04a"></span>Exit code: status=1 (general error), status=2 (config error)</div><div class="look-item"><span class="look-dot" style="background:#4f8ef7"></span>Whether it is enabled (starts on boot) or disabled</div></div></div></div><div class="tip-box">The status output often contains the root cause right there. Read it carefully before going further.</div></div><div class="step-panel" id="step-1"><span class="step-badge sb-diagnose">Step 2 — Check logs</span><div class="step-title">Read the full logs</div><div class="step-subtitle">The status shows the last few lines. Get the full picture.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">Pull the full journal for the service.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Get full logs for the service</div><div class="term"><span class="t-p">$ </span><span class="t-c">journalctl -u nginx -n 50 --no-pager</span>
+<span class="t-e"><span class="t-h">bind() to 0.0.0.0:80 failed (98: Address already in use)</span></span>
+<span class="t-e">still could not bind()</span>
+<span class="t-e">Failed to start nginx.</span></div></div><div class="sub-step"><div class="sub-step-title">Common error patterns to recognise</div><div class="look-box"><div class="look-lbl">In the logs</div><div class="look-item"><span class="look-dot" style="background:#f05c5c"></span>bind() failed (98) = something else is on that port</div><div class="look-item"><span class="look-dot" style="background:#f0a04a"></span>"No such file or directory" = config file or binary is missing</div><div class="look-item"><span class="look-dot" style="background:#4f8ef7"></span>"unexpected }" or "invalid parameter" = config syntax error</div></div></div></div><div class="tip-box">journalctl -xe is also useful for a broader view of recent system errors across all services.</div></div><div class="step-panel" id="step-2"><span class="step-badge sb-diagnose">Step 3 — Find root cause</span><div class="step-title">Find what is causing the failure</div><div class="step-subtitle">Depends on the error: port conflict, missing file, or config syntax.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">Work through the most likely causes in order.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Port conflict — find what is on the port</div><div class="term"><span class="t-p">$ </span><span class="t-c">ss -tlnp | grep :80</span>
+<span class="t-o">LISTEN  0.0.0.0:80  users=(("<span class="t-h">apache2</span>",pid=1203))</span></div></div><div class="sub-step"><div class="sub-step-title">Config syntax error — test without restarting</div><div class="term"><span class="t-p">$ </span><span class="t-c">nginx -t</span>
+<span class="t-e">nginx: [emerg] <span class="t-h">unexpected "}" in /etc/nginx/nginx.conf:42</span></span>
+<span class="t-e">nginx: configuration file test <span class="t-h">failed</span></span></div></div><div class="sub-step"><div class="sub-step-title">Missing file — check it exists</div><div class="term"><span class="t-p">$ </span><span class="t-c">ls -la /etc/nginx/nginx.conf</span>
+<span class="t-e">ls: cannot access: <span class="t-h">No such file or directory</span></span></div></div></div></div><div class="step-panel" id="step-3"><span class="step-badge sb-fix">Step 4 — Fix</span><div class="step-title">Apply the fix</div><div class="step-subtitle">Fix depends on the root cause found in step 3.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">One change at a time. Back up any file before editing it.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Port conflict — stop the conflicting service</div><div class="term"><span class="t-p">$ </span><span class="t-c">systemctl stop apache2</span>
+<span class="t-p">$ </span><span class="t-c">systemctl disable apache2</span></div></div><div class="sub-step"><div class="sub-step-title">Config error — edit and re-test</div><div class="term"><span class="t-p">$ </span><span class="t-c">cp /etc/nginx/nginx.conf /etc/nginx/nginx.conf.bak</span>
+<span class="t-p">$ </span><span class="t-c">nano /etc/nginx/nginx.conf</span>
+<span class="t-p">$ </span><span class="t-c">nginx -t</span>
+<span class="t-ok">nginx: configuration file test is successful</span></div></div><div class="sub-step"><div class="sub-step-title">Missing file — restore or recreate it</div><div class="term"><span class="t-p">$ </span><span class="t-c">ls /etc/nginx/*.bak</span>
+<span class="t-p">$ </span><span class="t-c">mv /etc/nginx/nginx.conf.bak /etc/nginx/nginx.conf</span></div></div></div><div class="warn-box">Always run <code class="ic">nginx -t</code> or <code class="ic">sshd -t</code> before restarting a service. A broken config will stop the service from coming back up.</div></div><div class="step-panel" id="step-4"><span class="step-badge sb-verify">Step 5 — Verify</span><div class="step-title">Confirm the service is running</div><div class="step-subtitle">Check status, confirm port, and test a real response.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">Check at least two things — status alone is not enough.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Start the service and check it is active</div><div class="term"><span class="t-p">$ </span><span class="t-c">systemctl start nginx</span>
+<span class="t-p">$ </span><span class="t-c">systemctl status nginx</span>
+<span class="t-ok">Active: <span class="t-h">active (running)</span></span></div></div><div class="sub-step"><div class="sub-step-title">Confirm it is listening and responding</div><div class="term"><span class="t-p">$ </span><span class="t-c">ss -tlnp | grep :80</span>
+<span class="t-ok">LISTEN  0.0.0.0:80  users=(("nginx",pid=2201))</span>
+
+<span class="t-p">$ </span><span class="t-c">curl -s -o /dev/null -w "%{http_code}" http://localhost</span>
+<span class="t-ok">200</span></div></div></div><div class="say-box"><div class="say-lbl">Closing summary</div><div class="say-txt">"Service is active, listening on port 80, returning 200. Root cause was apache2 holding port 80. Stopped and disabled it, started nginx."</div></div></div></div>
+  <div class="step-nav">
+    <button id="btn-prev" onclick="prevStep()" disabled>&#8592; Back</button>
+    <span class="step-counter" id="counter">1 / 5</span>
+    <button id="btn-next" class="primary" onclick="nextStep()">Next &#8594;</button>
+  </div>
+  <div class="scenario-nav"><div></div><a class="next" href="disk.html"><div><div class="sn-hint">Next</div><div class="sn-label">Full /var partition</div></div><span>&#8594;</span></a></div>
+</div>
+<footer>
+  <div>Linux Troubleshooting Guide &mdash; Ubuntu / AWS EC2</div>
+  <div>Scenario 1 of 20</div>
+</footer>
+<script>
+const TOTAL=5;let cur=0;
+function goStep(n){document.getElementById('step-'+cur).classList.remove('visible');cur=n;document.getElementById('step-'+cur).classList.add('visible');upd();window.scrollTo({top:0,behavior:'smooth'});}
+function nextStep(){if(cur<TOTAL-1)goStep(cur+1);}
+function prevStep(){if(cur>0)goStep(cur-1);}
+function upd(){
+  document.querySelectorAll('.sp').forEach((b,i)=>{b.classList.remove('active','done');if(i<cur)b.classList.add('done');else if(i===cur)b.classList.add('active');});
+  document.getElementById('counter').textContent=(cur+1)+' / '+TOTAL;
+  document.getElementById('btn-prev').disabled=cur===0;
+  const nb=document.getElementById('btn-next');
+  if(cur===TOTAL-1){nb.textContent='Done ✓';nb.classList.remove('primary');}else{nb.textContent='Next →';nb.classList.add('primary');}
+}
+upd();
+</script>
+</body>
+</html>

@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Swap space exhausted &mdash; Linux Troubleshooting Guide</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header>
+  <a href="/" class="logo"><div class="logo-mark">LT</div>Linux<span>Troubleshooting</span></a>
+  <nav><a class="nav-back" href="/">&#8592; All scenarios</a></nav>
+</header>
+<div class="scenario-page">
+  <div class="scenario-page-header">
+    <div class="scenario-page-icon" style="background:rgba(240,92,92,.15)">🌡️</div>
+    <div>
+      <div class="scenario-page-title">Swap space exhausted</div>
+      <div class="scenario-page-tag">performance &middot; 5 steps &middot; Ubuntu / AWS EC2</div>
+    </div>
+  </div>
+  <div class="stepper-progress"><div class="sp active" onclick="goStep(0)"></div><div class="sp" onclick="goStep(1)"></div><div class="sp" onclick="goStep(2)"></div><div class="sp" onclick="goStep(3)"></div><div class="sp" onclick="goStep(4)"></div></div>
+  <div id="steps"><div class="step-panel visible" id="step-0"><span class="step-badge sb-investigate">Step 1 — Understand</span><div class="step-title">System barely responding — triage fast</div><div class="step-subtitle">When RAM and swap are both full, every new allocation fails. Act fast to stabilise.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">Use a single fast command. Do not run interactive tools like htop when the system is unresponsive.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Immediate triage</div><div class="term"><span class="t-p">$ </span><span class="t-c">free -h</span>
+<span class="t-e">Mem:   3.8Gi  <span class="t-h">3.8Gi</span>  12.0Mi</span>
+<span class="t-e">Swap:  2.0Gi  <span class="t-h">2.0Gi</span>  0.0Mi</span><span class="t-cm">  ← both RAM and swap at 100%!</span></div><div class="look-box"><div class="look-lbl">Signs of severity</div><div class="look-item"><span class="look-dot" style="background:#f05c5c"></span>Swap 100% + system barely responsive = OOM territory</div><div class="look-item"><span class="look-dot" style="background:#f0a04a"></span>Check "available" column — below 100MB is critical</div><div class="look-item"><span class="look-dot" style="background:#4f8ef7"></span>uptime load average >> nproc = overloaded</div></div></div><div class="sub-step"><div class="sub-step-title">Confirm OOM killer is firing</div><div class="term"><span class="t-p">$ </span><span class="t-c">dmesg | grep -i "oom\|killed" | tail -5</span>
+<span class="t-e">kernel: <span class="t-h">Out of memory: Kill process 5821 (java)</span></span>
+<span class="t-e">systemd: myapp.service: Main process exited, code=killed</span></div></div></div><div class="tip-box">"Both RAM and swap at 100%, OOM killer firing. I need to kill the biggest memory consumer first to stabilise, then diagnose."</div></div><div class="step-panel" id="step-1"><span class="step-badge sb-diagnose">Step 2 — Find the memory hog</span><div class="step-title">Use ps to find the culprit — fast</div><div class="step-subtitle"></div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Find the top memory consumers</div><div class="term"><span class="t-p">$ </span><span class="t-c">ps aux --sort=-%mem | head -10</span>
+<span class="t-e">user  5821 12.3 <span class="t-h">85.2</span>  8388608 3276800 D  java -Xmx8g -jar app.jar</span>
+<span class="t-e">user  5834  0.1  8.1  819200   311296 S  mysql</span></div><div class="look-box"><div class="look-lbl">What to read</div><div class="look-item"><span class="look-dot" style="background:#f05c5c"></span>RSS column = actual physical RAM used</div><div class="look-item"><span class="look-dot" style="background:#f0a04a"></span>%MEM = percentage of total system RAM</div><div class="look-item"><span class="look-dot" style="background:#4f8ef7"></span>D state = blocked on I/O, cannot be stopped with kill -15</div></div></div></div><div class="tip-box">"Java is consuming 85% of RAM and was started with -Xmx8g which allows 8GB heap — far more than this 4GB server has. That is the root cause."</div></div><div class="step-panel" id="step-2"><span class="step-badge sb-diagnose">Step 3 — Find root cause</span><div class="step-title">Check why the process was over-allocated</div><div class="step-subtitle"></div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Check the memory configuration of the process</div><div class="term"><span class="t-p">$ </span><span class="t-c">systemctl cat myapp | grep -i "exec\|java\|mem"</span>
+<span class="t-e">ExecStart=/usr/bin/java <span class="t-h">-Xmx8g</span> -Xms2g -jar /opt/app/app.jar</span><span class="t-cm">  ← configured for 8GB on a 4GB server!</span></div><div class="info-box">Rule of thumb: JVM Xmx should be 60-70% of total RAM. On 4GB: -Xmx2560m</div></div><div class="sub-step"><div class="sub-step-title">Check swappiness setting</div><div class="term"><span class="t-p">$ </span><span class="t-c">cat /proc/sys/vm/swappiness</span>
+<span class="t-w">60</span><span class="t-cm">  ← default. Kernel starts swapping at 40% memory used.</span></div></div></div></div><div class="step-panel" id="step-3"><span class="step-badge sb-fix">Step 4 — Fix</span><div class="step-title">Kill the hog, fix the config, tune swappiness</div><div class="step-subtitle"></div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Kill the memory hog to stabilise</div><div class="term"><span class="t-p">$ </span><span class="t-c">kill -9 5821</span>
+<span class="t-cm"># kill -9 necessary — process is in D state</span>
+<span class="t-p">$ </span><span class="t-c">free -h</span>
+<span class="t-ok">Mem:  3.8Gi  1.1Gi  <span class="t-h">2.1Gi</span> free</span><span class="t-cm">  ← freed 2.7GB</span></div></div><div class="sub-step"><div class="sub-step-title">Fix the JVM heap configuration</div><div class="term"><span class="t-p">$ </span><span class="t-c">systemctl edit myapp</span>
+<span class="t-ok">[Service]</span>
+<span class="t-ok">ExecStart=/usr/bin/java <span class="t-h">-Xmx2560m</span> -Xms512m -jar /opt/app/app.jar</span>
+
+<span class="t-p">$ </span><span class="t-c">systemctl daemon-reload && systemctl restart myapp</span></div></div><div class="sub-step"><div class="sub-step-title">Tune swappiness to reduce aggressiveness</div><div class="term"><span class="t-p">$ </span><span class="t-c">echo "vm.swappiness=10" >> /etc/sysctl.conf</span><span class="t-cm">  ← 10 = prefer RAM, only swap as last resort</span>
+<span class="t-p">$ </span><span class="t-c">sysctl -p</span></div></div></div><div class="warn-box">kill -9 is necessary here — the process is in D state and will not respond to SIGTERM. After killing, the OOM killer should stop firing and the system should become responsive.</div></div><div class="step-panel" id="step-4"><span class="step-badge sb-verify">Step 5 — Verify</span><div class="step-title">Confirm system is stable</div><div class="step-subtitle"></div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Confirm memory and service are healthy</div><div class="term"><span class="t-p">$ </span><span class="t-c">free -h</span>
+<span class="t-ok">Mem:   3.8Gi  1.2Gi  2.1Gi  available</span>
+<span class="t-ok">Swap:  2.0Gi  0.1Gi  1.9Gi</span>
+
+<span class="t-p">$ </span><span class="t-c">systemctl status myapp</span>
+<span class="t-ok">Active: active (running)</span>
+
+<span class="t-p">$ </span><span class="t-c">ps aux | grep java | grep -v grep | grep Xmx</span>
+<span class="t-ok">java <span class="t-h">-Xmx2560m</span> -Xms512m -jar /opt/app/app.jar</span></div></div></div><div class="say-box"><div class="say-lbl">Closing summary</div><div class="say-txt">"System stable, 2.1GB free RAM, swap at 0.1GB. Root cause: JVM configured with -Xmx8g on a 4GB server. Fixed heap to -Xmx2560m, set vm.swappiness=10."</div></div></div></div>
+  <div class="step-nav">
+    <button id="btn-prev" onclick="prevStep()" disabled>&#8592; Back</button>
+    <span class="step-counter" id="counter">1 / 5</span>
+    <button id="btn-next" class="primary" onclick="nextStep()">Next &#8594;</button>
+  </div>
+  <div class="scenario-nav"><a class="prev" href="permission_denied_app.html"><span>&#8592;</span><div><div class="sn-hint">Previous</div><div class="sn-label">App permission denied on file or directory</div></div></a></div>
+</div>
+<footer>
+  <div>Linux Troubleshooting Guide &mdash; Ubuntu / AWS EC2</div>
+  <div>Scenario 20 of 20</div>
+</footer>
+<script>
+const TOTAL=5;let cur=0;
+function goStep(n){document.getElementById('step-'+cur).classList.remove('visible');cur=n;document.getElementById('step-'+cur).classList.add('visible');upd();window.scrollTo({top:0,behavior:'smooth'});}
+function nextStep(){if(cur<TOTAL-1)goStep(cur+1);}
+function prevStep(){if(cur>0)goStep(cur-1);}
+function upd(){
+  document.querySelectorAll('.sp').forEach((b,i)=>{b.classList.remove('active','done');if(i<cur)b.classList.add('done');else if(i===cur)b.classList.add('active');});
+  document.getElementById('counter').textContent=(cur+1)+' / '+TOTAL;
+  document.getElementById('btn-prev').disabled=cur===0;
+  const nb=document.getElementById('btn-next');
+  if(cur===TOTAL-1){nb.textContent='Done ✓';nb.classList.remove('primary');}else{nb.textContent='Next →';nb.classList.add('primary');}
+}
+upd();
+</script>
+</body>
+</html>

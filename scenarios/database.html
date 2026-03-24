@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>App can't connect to database &mdash; Linux Troubleshooting Guide</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header>
+  <a href="/" class="logo"><div class="logo-mark">LT</div>Linux<span>Troubleshooting</span></a>
+  <nav><a class="nav-back" href="/">&#8592; All scenarios</a></nav>
+</header>
+<div class="scenario-page">
+  <div class="scenario-page-header">
+    <div class="scenario-page-icon" style="background:rgba(79,142,247,.15)">🗄️</div>
+    <div>
+      <div class="scenario-page-title">App can't connect to database</div>
+      <div class="scenario-page-tag">service &middot; 5 steps &middot; Ubuntu / AWS EC2</div>
+    </div>
+  </div>
+  <div class="stepper-progress"><div class="sp active" onclick="goStep(0)"></div><div class="sp" onclick="goStep(1)"></div><div class="sp" onclick="goStep(2)"></div><div class="sp" onclick="goStep(3)"></div><div class="sp" onclick="goStep(4)"></div></div>
+  <div id="steps"><div class="step-panel visible" id="step-0"><span class="step-badge sb-investigate">Step 1 — Understand</span><div class="step-title">Read the exact database error</div><div class="step-subtitle">The error message tells you which layer is broken.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">Each error points to a different fix.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Read the exact error in app or service logs</div><div class="term"><span class="t-p">$ </span><span class="t-c">journalctl -u myapp -n 20 | grep -i "mysql\|connect\|refused\|denied"</span>
+
+<span class="t-e">Can't connect to MySQL server (111 <span class="t-h">Connection refused</span>)</span><span class="t-cm">  → MySQL not running or not listening</span>
+<span class="t-e">Can't connect to MySQL server (110 <span class="t-h">Connection timed out</span>)</span><span class="t-cm">  → firewall blocking port 3306</span>
+<span class="t-e">Access denied for user 'app'@'10.0.1.5' (<span class="t-h">using password: YES</span>)</span><span class="t-cm">  → auth/grant wrong</span></div></div><div class="sub-step"><div class="sub-step-title">Check MySQL is running and listening</div><div class="term"><span class="t-p">$ </span><span class="t-c">systemctl status mysql</span>
+<span class="t-ok">Active: active (running)</span>
+
+<span class="t-p">$ </span><span class="t-c">ss -tlnp | grep 3306</span>
+<span class="t-e"><span class="t-h">(no output)</span></span><span class="t-cm">  ← running but not listening on TCP!</span></div></div></div><div class="tip-box">"Connection refused = not listening. Timed out = firewall. Access denied = auth issue. These point to completely different fixes."</div></div><div class="step-panel" id="step-1"><span class="step-badge sb-diagnose">Step 2 — Check logs</span><div class="step-title">Check MySQL error log and config</div><div class="step-subtitle">MySQL logs the bind-address at startup. That usually reveals the issue.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Check MySQL error log for startup info</div><div class="term"><span class="t-p">$ </span><span class="t-c">tail -20 /var/log/mysql/error.log</span>
+<span class="t-w">[Note] <span class="t-h">bind-address: 127.0.0.1</span></span><span class="t-cm">  ← only listening on localhost!</span>
+<span class="t-e">[Warning] Access denied for user 'app'@'10.0.1.5'</span></div></div><div class="sub-step"><div class="sub-step-title">Confirm bind-address in config</div><div class="term"><span class="t-p">$ </span><span class="t-c">grep -r "bind.address" /etc/mysql/</span>
+<span class="t-e">bind-address = <span class="t-h">127.0.0.1</span></span><span class="t-cm">  ← remote connections blocked at config level</span></div></div><div class="sub-step"><div class="sub-step-title">Check what the user grant allows</div><div class="term"><span class="t-p">$ </span><span class="t-c">mysql -u root -p -e "SELECT user,host FROM mysql.user WHERE user='app';"</span>
+<span class="t-e">| app | <span class="t-h">localhost</span> |</span><span class="t-cm">  ← only localhost connections allowed</span></div></div></div></div><div class="step-panel" id="step-2"><span class="step-badge sb-diagnose">Step 3 — Confirm scope</span><div class="step-title">Test each layer before fixing</div><div class="step-subtitle">There are three things that may all need fixing: bind-address, firewall, user grant.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Test port reachability from the app server</div><div class="term"><span class="t-cm"># From the app server:</span>
+<span class="t-p">$ </span><span class="t-c">nc -zv 10.0.2.5 3306</span>
+<span class="t-e">nc: connect failed: Connection refused</span></div></div><div class="sub-step"><div class="sub-step-title">Test credentials work locally on the DB server</div><div class="term"><span class="t-p">$ </span><span class="t-c">mysql -u app -p -h 127.0.0.1 -e "SHOW DATABASES;"</span>
+<span class="t-ok">| appdb |</span><span class="t-cm">  ← credentials are correct</span></div></div></div><div class="info-box">Credentials work locally = user/password is fine. The problem is that remote connections are blocked at the bind-address or grant level.</div></div><div class="step-panel" id="step-3"><span class="step-badge sb-fix">Step 4 — Fix</span><div class="step-title">Fix all three layers</div><div class="step-subtitle">bind-address, firewall, and user grant must all allow the remote connection.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">Restart MySQL only once, after all config changes are made.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Fix bind-address to accept remote connections</div><div class="term"><span class="t-p">$ </span><span class="t-c">cp /etc/mysql/mysql.conf.d/mysqld.cnf /etc/mysql/mysql.conf.d/mysqld.cnf.bak</span>
+<span class="t-p">$ </span><span class="t-c">nano /etc/mysql/mysql.conf.d/mysqld.cnf</span>
+<span class="t-cm"># Change: bind-address = 127.0.0.1</span>
+<span class="t-ok">bind-address = 0.0.0.0</span>
+
+<span class="t-p">$ </span><span class="t-c">systemctl restart mysql</span></div></div><div class="sub-step"><div class="sub-step-title">Open port 3306 in ufw for the app server IP only</div><div class="term"><span class="t-p">$ </span><span class="t-c">ufw allow from 10.0.1.5 to any port 3306</span>
+<span class="t-ok">Rule added</span></div></div><div class="sub-step"><div class="sub-step-title">Add a grant for the remote host</div><div class="term"><span class="t-p">$ </span><span class="t-c">mysql -u root -p</span>
+<span class="t-ok">mysql> GRANT ALL ON appdb.* TO 'app'@'10.0.1.5';</span>
+<span class="t-ok">mysql> FLUSH PRIVILEGES;</span></div></div></div><div class="warn-box">Never grant 'app'@'%' (wildcard) in production — it allows connections from any IP. Always restrict to the specific app server IP.</div></div><div class="step-panel" id="step-4"><span class="step-badge sb-verify">Step 5 — Verify</span><div class="step-title">Confirm connection works from app server</div><div class="step-subtitle">Test each layer you fixed.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Verify all three layers from app server</div><div class="term"><span class="t-p">$ </span><span class="t-c">ss -tlnp | grep 3306</span>
+<span class="t-ok">LISTEN  0.0.0.0:3306  (mysqld)</span><span class="t-cm">  ← now listening on all interfaces</span>
+
+<span class="t-p">$ </span><span class="t-c">nc -zv 10.0.2.5 3306</span>
+<span class="t-ok">Connection to port 3306 succeeded!</span>
+
+<span class="t-p">$ </span><span class="t-c">mysql -u app -p -h 10.0.2.5 -e "SHOW DATABASES;"</span>
+<span class="t-ok">| appdb |</span></div></div></div><div class="say-box"><div class="say-lbl">Closing summary</div><div class="say-txt">"App can reach the database. Three independent layers were blocking: bind-address was 127.0.0.1, port 3306 blocked in ufw, and user grant only allowed localhost. All three fixed."</div></div></div></div>
+  <div class="step-nav">
+    <button id="btn-prev" onclick="prevStep()" disabled>&#8592; Back</button>
+    <span class="step-counter" id="counter">1 / 5</span>
+    <button id="btn-next" class="primary" onclick="nextStep()">Next &#8594;</button>
+  </div>
+  <div class="scenario-nav"><a class="prev" href="cron.html"><span>&#8592;</span><div><div class="sn-hint">Previous</div><div class="sn-label">Cron job not running</div></div></a><a class="next" href="zombie.html"><div><div class="sn-hint">Next</div><div class="sn-label">Zombie processes</div></div><span>&#8594;</span></a></div>
+</div>
+<footer>
+  <div>Linux Troubleshooting Guide &mdash; Ubuntu / AWS EC2</div>
+  <div>Scenario 9 of 20</div>
+</footer>
+<script>
+const TOTAL=5;let cur=0;
+function goStep(n){document.getElementById('step-'+cur).classList.remove('visible');cur=n;document.getElementById('step-'+cur).classList.add('visible');upd();window.scrollTo({top:0,behavior:'smooth'});}
+function nextStep(){if(cur<TOTAL-1)goStep(cur+1);}
+function prevStep(){if(cur>0)goStep(cur-1);}
+function upd(){
+  document.querySelectorAll('.sp').forEach((b,i)=>{b.classList.remove('active','done');if(i<cur)b.classList.add('done');else if(i===cur)b.classList.add('active');});
+  document.getElementById('counter').textContent=(cur+1)+' / '+TOTAL;
+  document.getElementById('btn-prev').disabled=cur===0;
+  const nb=document.getElementById('btn-next');
+  if(cur===TOTAL-1){nb.textContent='Done ✓';nb.classList.remove('primary');}else{nb.textContent='Next →';nb.classList.add('primary');}
+}
+upd();
+</script>
+</body>
+</html>

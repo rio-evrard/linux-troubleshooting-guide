@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SSH misconfiguration &mdash; Linux Troubleshooting Guide</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header>
+  <a href="/" class="logo"><div class="logo-mark">LT</div>Linux<span>Troubleshooting</span></a>
+  <nav><a class="nav-back" href="/">&#8592; All scenarios</a></nav>
+</header>
+<div class="scenario-page">
+  <div class="scenario-page-header">
+    <div class="scenario-page-icon" style="background:rgba(124,92,252,.15)">🔐</div>
+    <div>
+      <div class="scenario-page-title">SSH misconfiguration</div>
+      <div class="scenario-page-tag">access &middot; 5 steps &middot; Ubuntu / AWS EC2</div>
+    </div>
+  </div>
+  <div class="stepper-progress"><div class="sp active" onclick="goStep(0)"></div><div class="sp" onclick="goStep(1)"></div><div class="sp" onclick="goStep(2)"></div><div class="sp" onclick="goStep(3)"></div><div class="sp" onclick="goStep(4)"></div></div>
+  <div id="steps"><div class="step-panel visible" id="step-0"><span class="step-badge sb-investigate">Step 1 — Understand</span><div class="step-title">Read the exact SSH error</div><div class="step-subtitle">The error message tells you exactly which layer broke.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">Always run SSH with -v first. It shows where in the handshake the failure occurs.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Run SSH with verbose output</div><div class="term"><span class="t-p">$ </span><span class="t-c">ssh -v ubuntu@<server-ip></span>
+<span class="t-o">debug1: Connection established.</span>
+<span class="t-e"><span class="t-h">Permission denied (publickey)</span></span></div><div class="look-box"><div class="look-lbl">Error messages decoded</div><div class="look-item"><span class="look-dot" style="background:#f05c5c"></span>Connection refused/timed out = sshd not running or firewall blocking port 22</div><div class="look-item"><span class="look-dot" style="background:#f0a04a"></span>Permission denied (publickey) = connected fine but key auth failed</div><div class="look-item"><span class="look-dot" style="background:#4f8ef7"></span>Host key verification failed = server fingerprint changed (or rebuilt server)</div></div></div></div><div class="tip-box">-v connects fine but fails at auth. -vvv gives maximum detail. Run it before anything else.</div></div><div class="step-panel" id="step-1"><span class="step-badge sb-diagnose">Step 2 — Check logs</span><div class="step-title">Read the server-side auth log</div><div class="step-subtitle">The client says what failed. The server log says why.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">Check /var/log/auth.log on the server. The rejection reason is always logged there.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Find the rejection reason</div><div class="term"><span class="t-p">$ </span><span class="t-c">grep sshd /var/log/auth.log | tail -20</span>
+<span class="t-e">sshd: <span class="t-h">Authentication refused: bad ownership or modes for directory /home/ubuntu/.ssh</span></span>
+<span class="t-e">sshd: Connection closed by authenticating user ubuntu</span></div><div class="look-box"><div class="look-lbl">Common auth.log messages</div><div class="look-item"><span class="look-dot" style="background:#f05c5c"></span>bad ownership or modes = permissions on ~/.ssh are wrong</div><div class="look-item"><span class="look-dot" style="background:#f0a04a"></span>Connection closed preauth = rejected before key was even checked</div><div class="look-item"><span class="look-dot" style="background:#4f8ef7"></span>Invalid user = username does not exist on the system</div></div></div></div><div class="tip-box">Watch auth.log live while retrying SSH: <code class="ic">tail -f /var/log/auth.log | grep sshd</code> — see the rejection in real time.</div></div><div class="step-panel" id="step-2"><span class="step-badge sb-diagnose">Step 3 — Find root cause</span><div class="step-title">Check permissions and sshd config</div><div class="step-subtitle">SSH silently fails with wrong permissions. Check the file permissions and the sshd config.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">Check in this order: permissions first, then sshd_config, then authorized_keys content.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Check permissions on ~/.ssh</div><div class="term"><span class="t-p">$ </span><span class="t-c">ls -la /home/ubuntu/.ssh/</span>
+<span class="t-e">drwxrwxrwx  .ssh</span><span class="t-cm">  ← must be 700</span>
+<span class="t-e">-rw-rw-rw-  authorized_keys</span><span class="t-cm">  ← must be 600</span></div></div><div class="sub-step"><div class="sub-step-title">Check sshd_config for restrictive settings</div><div class="term"><span class="t-p">$ </span><span class="t-c">grep -E "PubkeyAuth|PasswordAuth|AllowUsers" /etc/ssh/sshd_config</span>
+<span class="t-e"><span class="t-h">PubkeyAuthentication no</span></span><span class="t-cm">  ← key auth disabled!</span>
+<span class="t-e">AllowUsers deploy</span><span class="t-cm">  ← ubuntu not in the allowed list</span></div></div></div><div class="warn-box">Always run <code class="ic">sshd -t</code> before restarting sshd. A config error will stop sshd from restarting and lock you out completely.</div></div><div class="step-panel" id="step-3"><span class="step-badge sb-fix">Step 4 — Fix</span><div class="step-title">Fix permissions or sshd config</div><div class="step-subtitle">Fix the specific issue found in step 3.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">Back up sshd_config before editing. Always validate with sshd -t before restarting.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Fix wrong permissions</div><div class="term"><span class="t-p">$ </span><span class="t-c">chmod 700 /home/ubuntu/.ssh</span>
+<span class="t-p">$ </span><span class="t-c">chmod 600 /home/ubuntu/.ssh/authorized_keys</span>
+<span class="t-p">$ </span><span class="t-c">chown -R ubuntu:ubuntu /home/ubuntu/.ssh</span></div></div><div class="sub-step"><div class="sub-step-title">Fix sshd_config — validate first</div><div class="term"><span class="t-p">$ </span><span class="t-c">cp /etc/ssh/sshd_config /etc/ssh/sshd_config.bak</span>
+<span class="t-p">$ </span><span class="t-c">nano /etc/ssh/sshd_config</span><span class="t-cm">  # set PubkeyAuthentication yes</span>
+<span class="t-p">$ </span><span class="t-c">sshd -t</span>
+<span class="t-ok">(no output = config is valid)</span>
+<span class="t-p">$ </span><span class="t-c">systemctl restart sshd</span></div></div></div><div class="tip-box">Before restarting sshd, open a second SSH session in a separate terminal. If restart breaks something, you still have a live session to fix it.</div></div><div class="step-panel" id="step-4"><span class="step-badge sb-verify">Step 5 — Verify</span><div class="step-title">Confirm SSH login works</div><div class="step-subtitle">Test the actual login — do not just check sshd status.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">A successful login is the only real proof.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Attempt login and check auth log</div><div class="term"><span class="t-p">$ </span><span class="t-c">ssh -v ubuntu@<server-ip></span>
+<span class="t-ok">debug1: Authentication succeeded (publickey).</span>
+<span class="t-ok">Welcome to Ubuntu 22.04</span>
+
+<span class="t-p">$ </span><span class="t-c">grep sshd /var/log/auth.log | tail -3</span>
+<span class="t-ok">sshd: <span class="t-h">Accepted publickey</span> for ubuntu from 203.0.113.5</span></div></div></div><div class="say-box"><div class="say-lbl">Closing summary</div><div class="say-txt">"SSH login working. Root cause: ~/.ssh was 777 and authorized_keys was 666 — both too permissive. Fixed to 700 and 600, corrected ownership."</div></div></div></div>
+  <div class="step-nav">
+    <button id="btn-prev" onclick="prevStep()" disabled>&#8592; Back</button>
+    <span class="step-counter" id="counter">1 / 5</span>
+    <button id="btn-next" class="primary" onclick="nextStep()">Next &#8594;</button>
+  </div>
+  <div class="scenario-nav"><a class="prev" href="firewall.html"><span>&#8592;</span><div><div class="sn-hint">Previous</div><div class="sn-label">Firewall blocking a port</div></div></a><a class="next" href="cpu.html"><div><div class="sn-hint">Next</div><div class="sn-label">High CPU / memory usage</div></div><span>&#8594;</span></a></div>
+</div>
+<footer>
+  <div>Linux Troubleshooting Guide &mdash; Ubuntu / AWS EC2</div>
+  <div>Scenario 4 of 20</div>
+</footer>
+<script>
+const TOTAL=5;let cur=0;
+function goStep(n){document.getElementById('step-'+cur).classList.remove('visible');cur=n;document.getElementById('step-'+cur).classList.add('visible');upd();window.scrollTo({top:0,behavior:'smooth'});}
+function nextStep(){if(cur<TOTAL-1)goStep(cur+1);}
+function prevStep(){if(cur>0)goStep(cur-1);}
+function upd(){
+  document.querySelectorAll('.sp').forEach((b,i)=>{b.classList.remove('active','done');if(i<cur)b.classList.add('done');else if(i===cur)b.classList.add('active');});
+  document.getElementById('counter').textContent=(cur+1)+' / '+TOTAL;
+  document.getElementById('btn-prev').disabled=cur===0;
+  const nb=document.getElementById('btn-next');
+  if(cur===TOTAL-1){nb.textContent='Done ✓';nb.classList.remove('primary');}else{nb.textContent='Next →';nb.classList.add('primary');}
+}
+upd();
+</script>
+</body>
+</html>

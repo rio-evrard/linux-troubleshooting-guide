@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>App fails — missing environment variable &mdash; Linux Troubleshooting Guide</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header>
+  <a href="/" class="logo"><div class="logo-mark">LT</div>Linux<span>Troubleshooting</span></a>
+  <nav><a class="nav-back" href="/">&#8592; All scenarios</a></nav>
+</header>
+<div class="scenario-page">
+  <div class="scenario-page-header">
+    <div class="scenario-page-icon" style="background:rgba(124,92,252,.15)">🔑</div>
+    <div>
+      <div class="scenario-page-title">App fails — missing environment variable</div>
+      <div class="scenario-page-tag">service &middot; 5 steps &middot; Ubuntu / AWS EC2</div>
+    </div>
+  </div>
+  <div class="stepper-progress"><div class="sp active" onclick="goStep(0)"></div><div class="sp" onclick="goStep(1)"></div><div class="sp" onclick="goStep(2)"></div><div class="sp" onclick="goStep(3)"></div><div class="sp" onclick="goStep(4)"></div></div>
+  <div id="steps"><div class="step-panel visible" id="step-0"><span class="step-badge sb-investigate">Step 1 — Understand</span><div class="step-title">App fails to start — missing env var</div><div class="step-subtitle">systemd services start with a clean environment. Shell exports and .env files do not carry over.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Read the error from service logs</div><div class="term"><span class="t-p">$ </span><span class="t-c">journalctl -u myapp -n 20</span>
+<span class="t-e">node[4821]: <span class="t-h">Error: DATABASE_URL is not defined</span></span>
+<span class="t-e">node[4821]:   at Object.<anonymous> (/var/www/app/config.js:3)</span></div><div class="look-box"><div class="look-lbl">Env var errors across stacks</div><div class="look-item"><span class="look-dot" style="background:#f05c5c"></span>Node.js: "Error: DATABASE_URL is not defined"</div><div class="look-item"><span class="look-dot" style="background:#f0a04a"></span>Python/Django: "ImproperlyConfigured: SECRET_KEY not set"</div><div class="look-item"><span class="look-dot" style="background:#4f8ef7"></span>Generic: KeyError or NameError on config variable</div></div></div><div class="sub-step"><div class="sub-step-title">Check where the variable is supposed to come from</div><div class="term"><span class="t-p">$ </span><span class="t-c">systemctl cat myapp | grep -iE "Environment|EnvironmentFile"</span>
+<span class="t-e"><span class="t-h">(nothing — no EnvironmentFile configured)</span></span><span class="t-cm">  ← systemd has no env file configured</span></div></div></div><div class="tip-box">"systemd services start with a minimal environment. .env files and shell exports are invisible to them. The fix is EnvironmentFile= in the unit."</div></div><div class="step-panel" id="step-1"><span class="step-badge sb-diagnose">Step 2 — Check logs</span><div class="step-title">Find where the env file should be</div><div class="step-subtitle"></div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Check if an env file exists</div><div class="term"><span class="t-p">$ </span><span class="t-c">ls -la /var/www/app/.env*</span>
+<span class="t-o">-rw-r--r--  /var/www/app/.env.example</span>
+<span class="t-e"><span class="t-h">(no .env file — only the example)</span></span>
+
+<span class="t-p">$ </span><span class="t-c">ls -la /etc/myapp/</span>
+<span class="t-ok">-rw-r----- 1 root deploy 220 /etc/myapp/env</span></div></div><div class="sub-step"><div class="sub-step-title">Check permissions on the env file if it exists</div><div class="term"><span class="t-p">$ </span><span class="t-c">ls -la /etc/myapp/env</span>
+<span class="t-e">-rw------- 1 <span class="t-h">root</span>  root  220 /etc/myapp/env</span><span class="t-cm">  ← owned by root only</span>
+
+<span class="t-p">$ </span><span class="t-c">systemctl show myapp | grep "^User="</span>
+<span class="t-o">User=deploy</span><span class="t-cm">  ← service runs as deploy, cannot read root-owned file</span></div></div></div></div><div class="step-panel" id="step-2"><span class="step-badge sb-diagnose">Step 3 — Confirm</span><div class="step-title">Verify what environment the service actually sees</div><div class="step-subtitle"></div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Simulate the service environment</div><div class="term"><span class="t-p">$ </span><span class="t-c">sudo -u deploy env -i HOME=/home/deploy PATH=/usr/local/bin:/usr/bin:/bin node /var/www/app/server.js</span>
+<span class="t-e">Error: DATABASE_URL is not defined</span><span class="t-cm">  ← confirmed missing</span>
+
+<span class="t-cm"># With the env file:</span>
+<span class="t-p">$ </span><span class="t-c">sudo -u deploy env -i $(cat /etc/myapp/env | xargs) node /var/www/app/server.js</span>
+<span class="t-ok">Server listening on port 3000</span><span class="t-cm">  ← works with env file</span></div></div></div><div class="info-box">env -i simulates the clean environment systemd uses. If it works with the env file sourced, the fix is adding EnvironmentFile to the unit.</div></div><div class="step-panel" id="step-3"><span class="step-badge sb-fix">Step 4 — Fix</span><div class="step-title">Create the env file and add it to the unit</div><div class="step-subtitle">Fix permissions and wire it into the systemd unit.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Create or fix the env file with correct permissions</div><div class="term"><span class="t-p">$ </span><span class="t-c">cp /var/www/app/.env.example /etc/myapp/env</span>
+<span class="t-p">$ </span><span class="t-c">nano /etc/myapp/env</span>
+<span class="t-ok">DATABASE_URL=postgresql://user:pass@localhost:5432/appdb</span>
+<span class="t-ok">NODE_ENV=production</span>
+
+<span class="t-p">$ </span><span class="t-c">chown root:deploy /etc/myapp/env</span>
+<span class="t-p">$ </span><span class="t-c">chmod 640 /etc/myapp/env</span></div></div><div class="sub-step"><div class="sub-step-title">Add EnvironmentFile to the systemd unit</div><div class="term"><span class="t-p">$ </span><span class="t-c">systemctl edit myapp</span>
+<span class="t-ok">[Service]</span>
+<span class="t-ok">EnvironmentFile=/etc/myapp/env</span>
+
+<span class="t-p">$ </span><span class="t-c">systemctl daemon-reload && systemctl restart myapp</span></div></div></div><div class="warn-box">Never put secrets in the ExecStart line — they are visible in ps aux. Always use EnvironmentFile with 640 or 600 permissions.</div></div><div class="step-panel" id="step-4"><span class="step-badge sb-verify">Step 5 — Verify</span><div class="step-title">Confirm service starts and env var is loaded</div><div class="step-subtitle"></div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Confirm service is running and var is present</div><div class="term"><span class="t-p">$ </span><span class="t-c">systemctl status myapp</span>
+<span class="t-ok">Active: active (running)</span>
+
+<span class="t-p">$ </span><span class="t-c">cat /proc/$(pidof node)/environ | tr "\0" "\n" | grep DATABASE_URL</span>
+<span class="t-ok"><span class="t-h">DATABASE_URL</span>=postgresql://user:pass@localhost:5432/appdb</span>
+
+<span class="t-p">$ </span><span class="t-c">curl -s -o /dev/null -w "%{http_code}" http://localhost:3000/health</span>
+<span class="t-ok">200</span></div></div></div><div class="say-box"><div class="say-lbl">Closing summary</div><div class="say-txt">"App running, env var present, health check 200. Root cause: EnvironmentFile not configured in systemd unit. Fixed by adding EnvironmentFile=/etc/myapp/env with 640 permissions."</div></div></div></div>
+  <div class="step-nav">
+    <button id="btn-prev" onclick="prevStep()" disabled>&#8592; Back</button>
+    <span class="step-counter" id="counter">1 / 5</span>
+    <button id="btn-next" class="primary" onclick="nextStep()">Next &#8594;</button>
+  </div>
+  <div class="scenario-nav"><a class="prev" href="nginx_upstream_timeout.html"><span>&#8592;</span><div><div class="sn-hint">Previous</div><div class="sn-label">504 Gateway Timeout — slow upstream</div></div></a><a class="next" href="permission_denied_app.html"><div><div class="sn-hint">Next</div><div class="sn-label">App permission denied on file or directory</div></div><span>&#8594;</span></a></div>
+</div>
+<footer>
+  <div>Linux Troubleshooting Guide &mdash; Ubuntu / AWS EC2</div>
+  <div>Scenario 18 of 20</div>
+</footer>
+<script>
+const TOTAL=5;let cur=0;
+function goStep(n){document.getElementById('step-'+cur).classList.remove('visible');cur=n;document.getElementById('step-'+cur).classList.add('visible');upd();window.scrollTo({top:0,behavior:'smooth'});}
+function nextStep(){if(cur<TOTAL-1)goStep(cur+1);}
+function prevStep(){if(cur>0)goStep(cur-1);}
+function upd(){
+  document.querySelectorAll('.sp').forEach((b,i)=>{b.classList.remove('active','done');if(i<cur)b.classList.add('done');else if(i===cur)b.classList.add('active');});
+  document.getElementById('counter').textContent=(cur+1)+' / '+TOTAL;
+  document.getElementById('btn-prev').disabled=cur===0;
+  const nb=document.getElementById('btn-next');
+  if(cur===TOTAL-1){nb.textContent='Done ✓';nb.classList.remove('primary');}else{nb.textContent='Next →';nb.classList.add('primary');}
+}
+upd();
+</script>
+</body>
+</html>

@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Cron job not running &mdash; Linux Troubleshooting Guide</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header>
+  <a href="/" class="logo"><div class="logo-mark">LT</div>Linux<span>Troubleshooting</span></a>
+  <nav><a class="nav-back" href="/">&#8592; All scenarios</a></nav>
+</header>
+<div class="scenario-page">
+  <div class="scenario-page-header">
+    <div class="scenario-page-icon" style="background:rgba(124,92,252,.15)">⏰</div>
+    <div>
+      <div class="scenario-page-title">Cron job not running</div>
+      <div class="scenario-page-tag">service &middot; 5 steps &middot; Ubuntu / AWS EC2</div>
+    </div>
+  </div>
+  <div class="stepper-progress"><div class="sp active" onclick="goStep(0)"></div><div class="sp" onclick="goStep(1)"></div><div class="sp" onclick="goStep(2)"></div><div class="sp" onclick="goStep(3)"></div><div class="sp" onclick="goStep(4)"></div></div>
+  <div id="steps"><div class="step-panel visible" id="step-0"><span class="step-badge sb-investigate">Step 1 — Understand</span><div class="step-title">Confirm cron is running and the job is defined</div><div class="step-subtitle">Cron fails silently. The first step is confirming whether the job fired at all.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">Check cron is running, read the crontab carefully, then check syslog for execution evidence.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Confirm cron daemon is running</div><div class="term"><span class="t-p">$ </span><span class="t-c">systemctl status cron</span>
+<span class="t-ok">Active: active (running)</span></div></div><div class="sub-step"><div class="sub-step-title">Read the crontab — look for syntax issues</div><div class="term"><span class="t-p">$ </span><span class="t-c">crontab -l</span>
+<span class="t-w">*/5 * * * * /home/ubuntu/backup.sh</span></div></div><div class="sub-step"><div class="sub-step-title">Check syslog — did the job actually run?</div><div class="term"><span class="t-p">$ </span><span class="t-c">grep CRON /var/log/syslog | tail -20</span>
+<span class="t-o">CRON[5821]: (ubuntu) CMD (/home/ubuntu/backup.sh)</span>
+<span class="t-e">CRON[5821]: error (grandchild failed with <span class="t-h">exit status 127</span>)</span></div></div><div class="look-box"><div class="look-lbl">Exit codes in CRON syslog</div><div class="look-item"><span class="look-dot" style="background:#f05c5c"></span>exit status 127 = command not found (PATH issue)</div><div class="look-item"><span class="look-dot" style="background:#f0a04a"></span>exit status 126 = not executable (missing chmod +x)</div><div class="look-item"><span class="look-dot" style="background:#4f8ef7"></span>no CRON entry at all = job never fired (syntax/timing issue)</div></div></div><div class="tip-box">"syslog shows the job fired but exited 127 — command not found. This is almost always a PATH problem. Cron runs with a minimal PATH of /usr/bin:/bin only."</div></div><div class="step-panel" id="step-1"><span class="step-badge sb-diagnose">Step 2 — Check logs</span><div class="step-title">Get the actual error output</div><div class="step-subtitle">Cron discards output by default. Redirect it to a file to see the real error.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">Add output redirection to the crontab, wait for the next run, then read the file.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Add output logging to the crontab</div><div class="term"><span class="t-p">$ </span><span class="t-c">crontab -e</span>
+<span class="t-cm"># Change to:</span>
+<span class="t-ok">*/5 * * * * /home/ubuntu/backup.sh >> /tmp/backup.log 2>&1</span>
+
+<span class="t-p">$ </span><span class="t-c">cat /tmp/backup.log</span>
+<span class="t-e">/home/ubuntu/backup.sh: line 8: <span class="t-h">python3: command not found</span></span></div></div><div class="sub-step"><div class="sub-step-title">Reproduce the failure immediately without waiting</div><div class="term"><span class="t-p">$ </span><span class="t-c">env -i HOME=/home/ubuntu PATH=/usr/bin:/bin /home/ubuntu/backup.sh</span>
+<span class="t-e">backup.sh: line 8: python3: command not found</span></div><div class="info-box">env -i simulates cron's stripped environment. If it fails here but works normally, it is a PATH issue.</div></div></div></div><div class="step-panel" id="step-2"><span class="step-badge sb-diagnose">Step 3 — Find root cause</span><div class="step-title">Identify the specific failure</div><div class="step-subtitle">Check the three most common causes in order.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">1. Script not executable</div><div class="term"><span class="t-p">$ </span><span class="t-c">ls -la /home/ubuntu/backup.sh</span>
+<span class="t-e">-rw-r--r--  backup.sh</span><span class="t-cm">  ← no x bit. Exit 126.</span></div></div><div class="sub-step"><div class="sub-step-title">2. Command not in PATH — find the full path</div><div class="term"><span class="t-p">$ </span><span class="t-c">which python3</span>
+<span class="t-ok">/usr/bin/python3</span>
+<span class="t-cm"># aws is in /usr/local/bin — NOT in cron's /usr/bin:/bin</span>
+<span class="t-p">$ </span><span class="t-c">which aws</span>
+<span class="t-ok">/usr/local/bin/aws</span></div></div><div class="sub-step"><div class="sub-step-title">3. Missing trailing newline in crontab</div><div class="term"><span class="t-p">$ </span><span class="t-c">crontab -l | cat -A | tail -2</span>
+<span class="t-ok">*/5 * * * * /home/ubuntu/backup.sh$</span><span class="t-cm">  ← $ means newline present ✓</span></div></div></div></div><div class="step-panel" id="step-3"><span class="step-badge sb-fix">Step 4 — Fix</span><div class="step-title">Fix permissions and make the script cron-safe</div><div class="step-subtitle">Fix the executable bit and use absolute paths or set PATH at the top of the crontab.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Fix execute permission</div><div class="term"><span class="t-p">$ </span><span class="t-c">chmod +x /home/ubuntu/backup.sh</span></div></div><div class="sub-step"><div class="sub-step-title">Option A — set PATH at top of crontab</div><div class="term"><span class="t-p">$ </span><span class="t-c">crontab -e</span>
+<span class="t-ok">PATH=/usr/local/bin:/usr/bin:/bin</span>
+<span class="t-ok">*/5 * * * * /home/ubuntu/backup.sh</span></div></div><div class="sub-step"><div class="sub-step-title">Option B — use absolute paths inside the script</div><div class="term"><span class="t-cm"># Replace:</span>
+<span class="t-e">python3 process.py</span>
+<span class="t-cm"># With:</span>
+<span class="t-ok">/usr/bin/python3 process.py</span></div></div></div><div class="tip-box">Adding <code class="ic">set -euo pipefail</code> at the top of a cron script makes it exit immediately on any error, making failures much easier to spot.</div></div><div class="step-panel" id="step-4"><span class="step-badge sb-verify">Step 5 — Verify</span><div class="step-title">Confirm the job runs cleanly</div><div class="step-subtitle">Test manually with the cron environment, then watch for the real run.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Test under cron conditions first</div><div class="term"><span class="t-p">$ </span><span class="t-c">env -i HOME=/home/ubuntu PATH=/usr/local/bin:/usr/bin:/bin /home/ubuntu/backup.sh</span>
+<span class="t-ok">2026-03-22 17:30:01: backup complete</span></div></div><div class="sub-step"><div class="sub-step-title">Watch syslog for the real scheduled run</div><div class="term"><span class="t-p">$ </span><span class="t-c">tail -f /var/log/syslog | grep CRON</span>
+<span class="t-ok">CRON[6201]: (ubuntu) CMD (/home/ubuntu/backup.sh)</span>
+<span class="t-ok">CRON[6201]: EXIT <span class="t-h">status=0</span></span></div></div></div><div class="say-box"><div class="say-lbl">Closing summary</div><div class="say-txt">"Job running on schedule, exit status 0. Root cause: script was not executable and python3 not in cron's PATH. Fixed chmod and added full PATH to crontab."</div></div></div></div>
+  <div class="step-nav">
+    <button id="btn-prev" onclick="prevStep()" disabled>&#8592; Back</button>
+    <span class="step-counter" id="counter">1 / 5</span>
+    <button id="btn-next" class="primary" onclick="nextStep()">Next &#8594;</button>
+  </div>
+  <div class="scenario-nav"><a class="prev" href="tls.html"><span>&#8592;</span><div><div class="sn-hint">Previous</div><div class="sn-label">Certificate expired / TLS errors</div></div></a><a class="next" href="database.html"><div><div class="sn-hint">Next</div><div class="sn-label">App can't connect to database</div></div><span>&#8594;</span></a></div>
+</div>
+<footer>
+  <div>Linux Troubleshooting Guide &mdash; Ubuntu / AWS EC2</div>
+  <div>Scenario 8 of 20</div>
+</footer>
+<script>
+const TOTAL=5;let cur=0;
+function goStep(n){document.getElementById('step-'+cur).classList.remove('visible');cur=n;document.getElementById('step-'+cur).classList.add('visible');upd();window.scrollTo({top:0,behavior:'smooth'});}
+function nextStep(){if(cur<TOTAL-1)goStep(cur+1);}
+function prevStep(){if(cur>0)goStep(cur-1);}
+function upd(){
+  document.querySelectorAll('.sp').forEach((b,i)=>{b.classList.remove('active','done');if(i<cur)b.classList.add('done');else if(i===cur)b.classList.add('active');});
+  document.getElementById('counter').textContent=(cur+1)+' / '+TOTAL;
+  document.getElementById('btn-prev').disabled=cur===0;
+  const nb=document.getElementById('btn-next');
+  if(cur===TOTAL-1){nb.textContent='Done ✓';nb.classList.remove('primary');}else{nb.textContent='Next →';nb.classList.add('primary');}
+}
+upd();
+</script>
+</body>
+</html>

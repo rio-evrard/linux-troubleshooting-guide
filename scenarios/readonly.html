@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Read-only filesystem after crash &mdash; Linux Troubleshooting Guide</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header>
+  <a href="/" class="logo"><div class="logo-mark">LT</div>Linux<span>Troubleshooting</span></a>
+  <nav><a class="nav-back" href="/">&#8592; All scenarios</a></nav>
+</header>
+<div class="scenario-page">
+  <div class="scenario-page-header">
+    <div class="scenario-page-icon" style="background:rgba(240,92,92,.15)">🔴</div>
+    <div>
+      <div class="scenario-page-title">Read-only filesystem after crash</div>
+      <div class="scenario-page-tag">storage &middot; 5 steps &middot; Ubuntu / AWS EC2</div>
+    </div>
+  </div>
+  <div class="stepper-progress"><div class="sp active" onclick="goStep(0)"></div><div class="sp" onclick="goStep(1)"></div><div class="sp" onclick="goStep(2)"></div><div class="sp" onclick="goStep(3)"></div><div class="sp" onclick="goStep(4)"></div></div>
+  <div id="steps"><div class="step-panel visible" id="step-0"><span class="step-badge sb-investigate">Step 1 — Understand</span><div class="step-title">Confirm the filesystem is read-only</div><div class="step-subtitle">After an unclean shutdown, the kernel may remount a filesystem read-only to prevent corruption.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Confirm writes are failing</div><div class="term"><span class="t-p">$ </span><span class="t-c">touch /tmp/test</span>
+<span class="t-e">touch: cannot touch: <span class="t-h">Read-only file system</span></span>
+
+<span class="t-p">$ </span><span class="t-c">mount | grep " / "</span>
+<span class="t-e">/dev/mapper/ubuntu-lv on / type ext4 (<span class="t-h">ro</span>,relatime)</span><span class="t-cm">  ← ro = read-only</span></div></div><div class="sub-step"><div class="sub-step-title">Check dmesg for the error that triggered it</div><div class="term"><span class="t-p">$ </span><span class="t-c">dmesg | grep -i "read-only\|remount\|ext4" | tail -10</span>
+<span class="t-e">EXT4-fs error: <span class="t-h">ext4_find_entry:1455</span></span>
+<span class="t-e">EXT4-fs: Remounting filesystem <span class="t-h">read-only</span></span></div><div class="look-box"><div class="look-lbl">What causes read-only remount</div><div class="look-item"><span class="look-dot" style="background:#f05c5c"></span>Kernel detected filesystem corruption — remounted to prevent further damage</div><div class="look-item"><span class="look-dot" style="background:#f0a04a"></span>Power loss or hard reboot while writes were in flight</div><div class="look-item"><span class="look-dot" style="background:#4f8ef7"></span>Hardware I/O errors (check dmesg for disk errors too)</div></div></div></div><div class="tip-box">"dmesg shows the EXT4 error that triggered the read-only remount. The kernel protected the filesystem. I need to run fsck — but not on a mounted filesystem."</div></div><div class="step-panel" id="step-1"><span class="step-badge sb-diagnose">Step 2 — Check logs</span><div class="step-title">Assess the severity</div><div class="step-subtitle">Check if this is a simple journal replay or serious structural damage.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Check filesystem state</div><div class="term"><span class="t-p">$ </span><span class="t-c">tune2fs -l /dev/mapper/ubuntu-lv | grep "Filesystem state"</span>
+<span class="t-e">Filesystem state: <span class="t-h">not clean</span></span><span class="t-cm">  ← journal not replayed cleanly</span></div></div><div class="sub-step"><div class="sub-step-title">Check for hardware errors</div><div class="term"><span class="t-p">$ </span><span class="t-c">dmesg | grep -iE "hardware error|I/O error|ata.*error" | tail -10</span>
+<span class="t-e"><span class="t-h">(no hardware errors)</span></span><span class="t-cm">  ← good: not a failing disk, just unclean shutdown</span></div></div></div><div class="info-box">"not clean" means fsck will replay the journal and mark it clean. With no hardware errors, this should be a quick fix.</div></div><div class="step-panel" id="step-2"><span class="step-badge sb-diagnose">Step 3 — Plan</span><div class="step-title">Understand the fsck constraint</div><div class="step-subtitle">fsck cannot run on a mounted filesystem. For the root filesystem, you need a reboot.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">For the root filesystem — force fsck on next boot</div><div class="term"><span class="t-p">$ </span><span class="t-c">tune2fs -C 0 /dev/mapper/ubuntu-lv</span>
+<span class="t-cm"># -C 0 resets mount count → triggers automatic fsck at next boot</span>
+
+<span class="t-p">$ </span><span class="t-c">reboot</span></div></div><div class="sub-step"><div class="sub-step-title">For a non-root data volume — unmount and fsck directly</div><div class="term"><span class="t-p">$ </span><span class="t-c">umount /data</span>
+<span class="t-p">$ </span><span class="t-c">fsck -y /dev/xvdb1</span>
+<span class="t-ok">recovering journal</span>
+<span class="t-ok">/dev/xvdb1: clean</span></div></div></div><div class="warn-box">Never run fsck on a mounted filesystem. On AWS, if you cannot reboot, stop the instance, attach the root volume to another instance, run fsck there, then reattach.</div></div><div class="step-panel" id="step-3"><span class="step-badge sb-fix">Step 4 — Fix</span><div class="step-title">Run fsck and remount read-write</div><div class="step-subtitle">After fsck completes the filesystem should be clean and mount read-write.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">After reboot — confirm fsck ran and filesystem is clean</div><div class="term"><span class="t-p">$ </span><span class="t-c">dmesg | grep -i "recovery\|fsck\|clean"</span>
+<span class="t-ok">EXT4-fs: <span class="t-h">recovery complete</span></span>
+<span class="t-ok">EXT4-fs: mounted filesystem</span>
+
+<span class="t-p">$ </span><span class="t-c">tune2fs -l /dev/mapper/ubuntu-lv | grep "Filesystem state"</span>
+<span class="t-ok">Filesystem state: <span class="t-h">clean</span></span></div></div><div class="sub-step"><div class="sub-step-title">If not automatically remounted rw, do it manually</div><div class="term"><span class="t-p">$ </span><span class="t-c">mount -o remount,rw /</span>
+<span class="t-p">$ </span><span class="t-c">mount | grep " / "</span>
+<span class="t-ok">/dev/mapper/ubuntu-lv on / type ext4 (<span class="t-h">rw</span>,relatime)</span></div></div></div></div><div class="step-panel" id="step-4"><span class="step-badge sb-verify">Step 5 — Verify</span><div class="step-title">Confirm writes work and check disk health</div><div class="step-subtitle"></div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Confirm writes are working</div><div class="term"><span class="t-p">$ </span><span class="t-c">touch /tmp/test && echo "writes working"</span>
+<span class="t-ok">writes working</span>
+
+<span class="t-p">$ </span><span class="t-c">df -h /</span>
+<span class="t-ok">/dev/mapper/ubuntu-lv  48G  17G  31G  35% /</span></div></div><div class="sub-step"><div class="sub-step-title">Check disk health to rule out hardware issues</div><div class="term"><span class="t-p">$ </span><span class="t-c">smartctl -a /dev/xvda | grep -E "overall-health|Reallocated|Pending"</span>
+<span class="t-ok">SMART overall-health self-assessment: <span class="t-h">PASSED</span></span>
+<span class="t-ok">Reallocated_Sector_Ct: 0</span></div></div></div><div class="say-box"><div class="say-lbl">Closing summary</div><div class="say-txt">"Filesystem clean and read-write. Root cause: unclean shutdown left EXT4 journal dirty, kernel remounted read-only. fsck replayed the journal and marked it clean."</div></div></div></div>
+  <div class="step-nav">
+    <button id="btn-prev" onclick="prevStep()" disabled>&#8592; Back</button>
+    <span class="step-counter" id="counter">1 / 5</span>
+    <button id="btn-next" class="primary" onclick="nextStep()">Next &#8594;</button>
+  </div>
+  <div class="scenario-nav"><a class="prev" href="lvmresize.html"><span>&#8592;</span><div><div class="sn-hint">Previous</div><div class="sn-label">LVM not extended after EBS resize</div></div></a><a class="next" href="timewait.html"><div><div class="sn-hint">Next</div><div class="sn-label">TIME_WAIT socket exhaustion</div></div><span>&#8594;</span></a></div>
+</div>
+<footer>
+  <div>Linux Troubleshooting Guide &mdash; Ubuntu / AWS EC2</div>
+  <div>Scenario 15 of 20</div>
+</footer>
+<script>
+const TOTAL=5;let cur=0;
+function goStep(n){document.getElementById('step-'+cur).classList.remove('visible');cur=n;document.getElementById('step-'+cur).classList.add('visible');upd();window.scrollTo({top:0,behavior:'smooth'});}
+function nextStep(){if(cur<TOTAL-1)goStep(cur+1);}
+function prevStep(){if(cur>0)goStep(cur-1);}
+function upd(){
+  document.querySelectorAll('.sp').forEach((b,i)=>{b.classList.remove('active','done');if(i<cur)b.classList.add('done');else if(i===cur)b.classList.add('active');});
+  document.getElementById('counter').textContent=(cur+1)+' / '+TOTAL;
+  document.getElementById('btn-prev').disabled=cur===0;
+  const nb=document.getElementById('btn-next');
+  if(cur===TOTAL-1){nb.textContent='Done ✓';nb.classList.remove('primary');}else{nb.textContent='Next →';nb.classList.add('primary');}
+}
+upd();
+</script>
+</body>
+</html>

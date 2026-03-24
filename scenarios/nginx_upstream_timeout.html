@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>504 Gateway Timeout — slow upstream &mdash; Linux Troubleshooting Guide</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header>
+  <a href="/" class="logo"><div class="logo-mark">LT</div>Linux<span>Troubleshooting</span></a>
+  <nav><a class="nav-back" href="/">&#8592; All scenarios</a></nav>
+</header>
+<div class="scenario-page">
+  <div class="scenario-page-header">
+    <div class="scenario-page-icon" style="background:rgba(240,160,74,.15)">⏱️</div>
+    <div>
+      <div class="scenario-page-title">504 Gateway Timeout — slow upstream</div>
+      <div class="scenario-page-tag">network &middot; 5 steps &middot; Ubuntu / AWS EC2</div>
+    </div>
+  </div>
+  <div class="stepper-progress"><div class="sp active" onclick="goStep(0)"></div><div class="sp" onclick="goStep(1)"></div><div class="sp" onclick="goStep(2)"></div><div class="sp" onclick="goStep(3)"></div><div class="sp" onclick="goStep(4)"></div></div>
+  <div id="steps"><div class="step-panel visible" id="step-0"><span class="step-badge sb-investigate">Step 1 — Understand</span><div class="step-title">Distinguish 502 from 504</div><div class="step-subtitle">502 = upstream refused connection. 504 = upstream connected but took too long.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Confirm the 504 and read nginx error log</div><div class="term"><span class="t-p">$ </span><span class="t-c">curl -I http://localhost</span>
+<span class="t-e">HTTP/1.1 <span class="t-h">504 Gateway Timeout</span></span>
+
+<span class="t-p">$ </span><span class="t-c">tail -10 /var/log/nginx/error.log</span>
+<span class="t-e">upstream timed out (110: Connection timed out) reading response header</span>
+<span class="t-e">upstream: "<span class="t-h">http://127.0.0.1:8000/api/"</span></span></div><div class="look-box"><div class="look-lbl">502 vs 504</div><div class="look-item"><span class="look-dot" style="background:#f05c5c"></span>502 = connection refused or reset — upstream not running</div><div class="look-item"><span class="look-dot" style="background:#f0a04a"></span>504 = timeout — upstream IS running but response took too long</div><div class="look-item"><span class="look-dot" style="background:#4f8ef7"></span>504 could mean app is hung, slow DB query, or timeout config too low</div></div></div><div class="sub-step"><div class="sub-step-title">Check the current nginx timeout setting</div><div class="term"><span class="t-p">$ </span><span class="t-c">grep -r "proxy_read_timeout" /etc/nginx/</span>
+<span class="t-w">proxy_read_timeout <span class="t-h">60s</span></span><span class="t-cm">  ← times out after 60s waiting for upstream response</span></div></div></div><div class="tip-box">"nginx timed out waiting for the upstream. The upstream IS reachable — the question is whether the app is hung, running slowly, or whether 60s is too short for this operation."</div></div><div class="step-panel" id="step-1"><span class="step-badge sb-diagnose">Step 2 — Check logs</span><div class="step-title">Find what the upstream app is doing</div><div class="step-subtitle"></div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Check if the upstream responds at all</div><div class="term"><span class="t-p">$ </span><span class="t-c">curl -m 5 http://127.0.0.1:8000/health</span>
+<span class="t-e">curl: (28) Operation timed out</span><span class="t-cm">  ← app hung, not responding</span></div></div><div class="sub-step"><div class="sub-step-title">Check app logs for what it is stuck on</div><div class="term"><span class="t-p">$ </span><span class="t-c">journalctl -u gunicorn -n 20</span>
+<span class="t-w">gunicorn: [WARNING] Worker timeout</span>
+<span class="t-e">gunicorn: Worker failed to boot.</span></div></div><div class="sub-step"><div class="sub-step-title">Check for slow database queries</div><div class="term"><span class="t-p">$ </span><span class="t-c">mysql -u root -p -e "SHOW PROCESSLIST\G" | grep -A5 "Time: [0-9][0-9][0-9]"</span>
+<span class="t-e">Time: <span class="t-h">312</span></span>
+<span class="t-e">State: <span class="t-h">Waiting for table metadata lock</span></span></div></div></div></div><div class="step-panel" id="step-2"><span class="step-badge sb-diagnose">Step 3 — Find root cause</span><div class="step-title">Is it a hung worker, exhausted pool, or timeout misconfigured?</div><div class="step-subtitle"></div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Check worker count vs connections</div><div class="term"><span class="t-p">$ </span><span class="t-c">ps aux | grep gunicorn | grep -v grep | wc -l</span>
+<span class="t-w">3</span><span class="t-cm">  ← 3 workers</span>
+
+<span class="t-p">$ </span><span class="t-c">ss -tn state established | grep :8000 | wc -l</span>
+<span class="t-h">47</span><span class="t-cm">  ← 47 connections to a 3-worker pool — exhausted!</span></div></div><div class="sub-step"><div class="sub-step-title">Check gunicorn worker timeout</div><div class="term"><span class="t-p">$ </span><span class="t-c">systemctl cat gunicorn | grep ExecStart</span>
+<span class="t-o">ExecStart=/usr/bin/gunicorn <span class="t-h">--timeout 30</span> app:app</span><span class="t-cm">  ← 30s worker timeout, nginx waits 60s — always a race</span></div></div></div><div class="tip-box">Gunicorn timeout should always be shorter than nginx proxy_read_timeout. Set gunicorn --timeout 60 and nginx proxy_read_timeout 70s — that way gunicorn kills hung workers cleanly before nginx gives up.</div></div><div class="step-panel" id="step-3"><span class="step-badge sb-fix">Step 4 — Fix</span><div class="step-title">Scale workers and align timeouts</div><div class="step-subtitle"></div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Increase gunicorn workers (rule: 2 x CPU + 1)</div><div class="term"><span class="t-p">$ </span><span class="t-c">nproc</span>
+<span class="t-ok">2</span><span class="t-cm">  ← 2 CPUs → use 5 workers</span>
+
+<span class="t-cm"># Edit gunicorn service:</span>
+<span class="t-ok">ExecStart=/usr/bin/gunicorn --workers 5 --timeout 60 app:app</span>
+
+<span class="t-p">$ </span><span class="t-c">systemctl daemon-reload && systemctl restart gunicorn</span></div></div><div class="sub-step"><div class="sub-step-title">Align nginx timeout to be slightly higher than gunicorn</div><div class="term"><span class="t-p">$ </span><span class="t-c">nano /etc/nginx/conf.d/proxy.conf</span>
+<span class="t-ok">proxy_read_timeout 70s;</span><span class="t-cm">  ← > gunicorn --timeout 60</span>
+<span class="t-p">$ </span><span class="t-c">nginx -t && systemctl reload nginx</span></div></div></div></div><div class="step-panel" id="step-4"><span class="step-badge sb-verify">Step 5 — Verify</span><div class="step-title">Confirm requests complete and no 504s</div><div class="step-subtitle"></div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Confirm requests succeed</div><div class="term"><span class="t-p">$ </span><span class="t-c">curl -s -o /dev/null -w "%{http_code}" http://localhost</span>
+<span class="t-ok">200</span>
+
+<span class="t-p">$ </span><span class="t-c">tail -5 /var/log/nginx/error.log</span>
+<span class="t-ok">(no timeout errors)</span>
+
+<span class="t-p">$ </span><span class="t-c">ps aux | grep "gunicorn worker" | grep -v grep | wc -l</span>
+<span class="t-ok">5</span><span class="t-cm">  ← 5 workers</span></div></div></div><div class="say-box"><div class="say-lbl">Closing summary</div><div class="say-txt">"504s resolved. Root cause: 3-worker gunicorn pool handling 47 concurrent connections with a 30s timeout. Scaled to 5 workers and aligned timeouts: gunicorn 60s, nginx 70s."</div></div></div></div>
+  <div class="step-nav">
+    <button id="btn-prev" onclick="prevStep()" disabled>&#8592; Back</button>
+    <span class="step-counter" id="counter">1 / 5</span>
+    <button id="btn-next" class="primary" onclick="nextStep()">Next &#8594;</button>
+  </div>
+  <div class="scenario-nav"><a class="prev" href="timewait.html"><span>&#8592;</span><div><div class="sn-hint">Previous</div><div class="sn-label">TIME_WAIT socket exhaustion</div></div></a><a class="next" href="env_var_missing.html"><div><div class="sn-hint">Next</div><div class="sn-label">App fails — missing environment variable</div></div><span>&#8594;</span></a></div>
+</div>
+<footer>
+  <div>Linux Troubleshooting Guide &mdash; Ubuntu / AWS EC2</div>
+  <div>Scenario 17 of 20</div>
+</footer>
+<script>
+const TOTAL=5;let cur=0;
+function goStep(n){document.getElementById('step-'+cur).classList.remove('visible');cur=n;document.getElementById('step-'+cur).classList.add('visible');upd();window.scrollTo({top:0,behavior:'smooth'});}
+function nextStep(){if(cur<TOTAL-1)goStep(cur+1);}
+function prevStep(){if(cur>0)goStep(cur-1);}
+function upd(){
+  document.querySelectorAll('.sp').forEach((b,i)=>{b.classList.remove('active','done');if(i<cur)b.classList.add('done');else if(i===cur)b.classList.add('active');});
+  document.getElementById('counter').textContent=(cur+1)+' / '+TOTAL;
+  document.getElementById('btn-prev').disabled=cur===0;
+  const nb=document.getElementById('btn-next');
+  if(cur===TOTAL-1){nb.textContent='Done ✓';nb.classList.remove('primary');}else{nb.textContent='Next →';nb.classList.add('primary');}
+}
+upd();
+</script>
+</body>
+</html>

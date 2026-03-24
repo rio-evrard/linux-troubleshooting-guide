@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LVM not extended after EBS resize &mdash; Linux Troubleshooting Guide</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header>
+  <a href="/" class="logo"><div class="logo-mark">LT</div>Linux<span>Troubleshooting</span></a>
+  <nav><a class="nav-back" href="/">&#8592; All scenarios</a></nav>
+</header>
+<div class="scenario-page">
+  <div class="scenario-page-header">
+    <div class="scenario-page-icon" style="background:rgba(240,160,74,.15)">💽</div>
+    <div>
+      <div class="scenario-page-title">LVM not extended after EBS resize</div>
+      <div class="scenario-page-tag">storage &middot; 5 steps &middot; Ubuntu / AWS EC2</div>
+    </div>
+  </div>
+  <div class="stepper-progress"><div class="sp active" onclick="goStep(0)"></div><div class="sp" onclick="goStep(1)"></div><div class="sp" onclick="goStep(2)"></div><div class="sp" onclick="goStep(3)"></div><div class="sp" onclick="goStep(4)"></div></div>
+  <div id="steps"><div class="step-panel visible" id="step-0"><span class="step-badge sb-investigate">Step 1 — Understand</span><div class="step-title">Understand the three-layer extension problem</div><div class="step-subtitle">Resizing the EBS volume in AWS only grows the block device. The partition, LVM, and filesystem all need separate steps.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">This is a very common AWS mistake — df -h still shows the old size after a resize.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Confirm the mismatch between AWS and OS</div><div class="term"><span class="t-p">$ </span><span class="t-c">lsblk</span>
+<span class="t-ok">xvda     202:0   <span class="t-h">50G</span></span><span class="t-cm">  ← AWS gave 50G</span>
+<span class="t-ok">└─xvda1  202:1   <span class="t-h">20G</span></span><span class="t-cm">  ← partition still 20G</span>
+<span class="t-ok">  └─ubuntu-lv  253:0  <span class="t-h">18G</span></span><span class="t-cm">  ← LV still 18G</span>
+
+<span class="t-p">$ </span><span class="t-c">df -h /</span>
+<span class="t-e">/dev/mapper/ubuntu-lv  18G  17G  500M  <span class="t-h">97%</span> /</span><span class="t-cm">  ← filesystem still 18G</span></div><div class="look-box"><div class="look-lbl">The four steps required</div><div class="look-item"><span class="look-dot" style="background:#f05c5c"></span>1. Grow the partition (growpart)</div><div class="look-item"><span class="look-dot" style="background:#f0a04a"></span>2. Resize the LVM physical volume (pvresize)</div><div class="look-item"><span class="look-dot" style="background:#4f8ef7"></span>3. Extend the logical volume (lvextend)</div><div class="look-item"><span class="look-dot" style="background:#32c27a"></span>4. Grow the filesystem (resize2fs)</div></div></div></div><div class="tip-box">"lsblk confirms AWS gave us 50G but the partition is only 20G. I need to extend each layer in order."</div></div><div class="step-panel" id="step-1"><span class="step-badge sb-diagnose">Step 2 — Map the stack</span><div class="step-title">Check the LVM chain before touching anything</div><div class="step-subtitle">Understand the full disk → partition → PV → VG → LV → filesystem chain.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Check LVM state</div><div class="term"><span class="t-p">$ </span><span class="t-c">pvs</span>
+<span class="t-w">  /dev/xvda1  ubuntu-vg  20.00g  0</span><span class="t-cm">  ← PV still 20G, 0 free</span>
+
+<span class="t-p">$ </span><span class="t-c">vgs</span>
+<span class="t-w">  ubuntu-vg  1  1  20.00g  0</span>
+
+<span class="t-p">$ </span><span class="t-c">lvs</span>
+<span class="t-w">  ubuntu-lv  ubuntu-vg  18.00g</span></div></div><div class="sub-step"><div class="sub-step-title">Check the filesystem type</div><div class="term"><span class="t-p">$ </span><span class="t-c">df -T /</span>
+<span class="t-o">/dev/mapper/ubuntu-lv  <span class="t-h">ext4</span>  18G  17G  500M  97%</span>
+<span class="t-cm"># ext4 → resize2fs. xfs → xfs_growfs (must note which)</span></div></div></div></div><div class="step-panel" id="step-2"><span class="step-badge sb-diagnose">Step 3 — Confirm free space</span><div class="step-title">Verify unallocated space exists on the disk</div><div class="step-subtitle">Before starting, confirm the disk has unallocated space to grow into.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Check the partition table for free space</div><div class="term"><span class="t-p">$ </span><span class="t-c">parted /dev/xvda print free</span>
+<span class="t-ok">Disk /dev/xvda: 53.7GB</span>
+<span class="t-ok"><span class="t-h">21.5GB  53.7GB  32.2GB  Free Space</span></span><span class="t-cm">  ← 32G free at end of disk</span></div></div></div><div class="info-box">The free space must be at the end of the disk for growpart to use it. This is almost always the case with EBS volume expansions.</div></div><div class="step-panel" id="step-3"><span class="step-badge sb-fix">Step 4 — Fix</span><div class="step-title">Extend all four layers in order</div><div class="step-subtitle">Each step must complete before the next. All can be done live with no downtime.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Step 1: grow the partition</div><div class="term"><span class="t-p">$ </span><span class="t-c">growpart /dev/xvda 1</span>
+<span class="t-ok">CHANGED: partition=1</span>
+
+<span class="t-p">$ </span><span class="t-c">lsblk | grep xvda1</span>
+<span class="t-ok">xvda1  202:1  <span class="t-h">50G</span></span></div></div><div class="sub-step"><div class="sub-step-title">Step 2: resize the LVM physical volume</div><div class="term"><span class="t-p">$ </span><span class="t-c">pvresize /dev/xvda1</span>
+<span class="t-ok">Physical volume "/dev/xvda1" changed</span>
+<span class="t-p">$ </span><span class="t-c">pvs</span>
+<span class="t-ok">  /dev/xvda1  ubuntu-vg  50.00g  30.00g</span></div></div><div class="sub-step"><div class="sub-step-title">Step 3: extend the logical volume</div><div class="term"><span class="t-p">$ </span><span class="t-c">lvextend -l +100%FREE /dev/ubuntu-vg/ubuntu-lv</span>
+<span class="t-ok">Size changed from 18.00 GiB to 48.00 GiB</span></div></div><div class="sub-step"><div class="sub-step-title">Step 4: grow the filesystem</div><div class="term"><span class="t-p">$ </span><span class="t-c">resize2fs /dev/mapper/ubuntu-lv</span>
+<span class="t-ok">The filesystem is now 12582912 blocks long.</span></div></div></div><div class="warn-box">The order matters. You cannot pvresize before growpart, and cannot resize2fs before lvextend.</div></div><div class="step-panel" id="step-4"><span class="step-badge sb-verify">Step 5 — Verify</span><div class="step-title">Confirm the new size is visible</div><div class="step-subtitle"></div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Confirm all layers show the new size</div><div class="term"><span class="t-p">$ </span><span class="t-c">lsblk</span>
+<span class="t-ok">xvda    50G</span>
+<span class="t-ok">└─xvda1  50G</span>
+<span class="t-ok">  └─ubuntu-lv  48G</span>
+
+<span class="t-p">$ </span><span class="t-c">df -h /</span>
+<span class="t-ok">/dev/mapper/ubuntu-lv  <span class="t-h">48G</span> 17G  31G  35% /</span><span class="t-cm">  ← 31G now free</span></div></div></div><div class="say-box"><div class="say-lbl">Closing summary</div><div class="say-txt">"Filesystem now shows 48G, 31G free. Root cause: EBS resize only grew the block device — partition, PV, LV, and filesystem all required separate extension. Done live with no downtime."</div></div></div></div>
+  <div class="step-nav">
+    <button id="btn-prev" onclick="prevStep()" disabled>&#8592; Back</button>
+    <span class="step-counter" id="counter">1 / 5</span>
+    <button id="btn-next" class="primary" onclick="nextStep()">Next &#8594;</button>
+  </div>
+  <div class="scenario-nav"><a class="prev" href="ntpskew.html"><span>&#8592;</span><div><div class="sn-hint">Previous</div><div class="sn-label">Clock skew / NTP broken</div></div></a><a class="next" href="readonly.html"><div><div class="sn-hint">Next</div><div class="sn-label">Read-only filesystem after crash</div></div><span>&#8594;</span></a></div>
+</div>
+<footer>
+  <div>Linux Troubleshooting Guide &mdash; Ubuntu / AWS EC2</div>
+  <div>Scenario 14 of 20</div>
+</footer>
+<script>
+const TOTAL=5;let cur=0;
+function goStep(n){document.getElementById('step-'+cur).classList.remove('visible');cur=n;document.getElementById('step-'+cur).classList.add('visible');upd();window.scrollTo({top:0,behavior:'smooth'});}
+function nextStep(){if(cur<TOTAL-1)goStep(cur+1);}
+function prevStep(){if(cur>0)goStep(cur-1);}
+function upd(){
+  document.querySelectorAll('.sp').forEach((b,i)=>{b.classList.remove('active','done');if(i<cur)b.classList.add('done');else if(i===cur)b.classList.add('active');});
+  document.getElementById('counter').textContent=(cur+1)+' / '+TOTAL;
+  document.getElementById('btn-prev').disabled=cur===0;
+  const nb=document.getElementById('btn-next');
+  if(cur===TOTAL-1){nb.textContent='Done ✓';nb.classList.remove('primary');}else{nb.textContent='Next →';nb.classList.add('primary');}
+}
+upd();
+</script>
+</body>
+</html>

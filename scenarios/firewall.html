@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Firewall blocking a port &mdash; Linux Troubleshooting Guide</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header>
+  <a href="/" class="logo"><div class="logo-mark">LT</div>Linux<span>Troubleshooting</span></a>
+  <nav><a class="nav-back" href="/">&#8592; All scenarios</a></nav>
+</header>
+<div class="scenario-page">
+  <div class="scenario-page-header">
+    <div class="scenario-page-icon" style="background:rgba(240,92,92,.15)">🔥</div>
+    <div>
+      <div class="scenario-page-title">Firewall blocking a port</div>
+      <div class="scenario-page-tag">network &middot; 5 steps &middot; Ubuntu / AWS EC2</div>
+    </div>
+  </div>
+  <div class="stepper-progress"><div class="sp active" onclick="goStep(0)"></div><div class="sp" onclick="goStep(1)"></div><div class="sp" onclick="goStep(2)"></div><div class="sp" onclick="goStep(3)"></div><div class="sp" onclick="goStep(4)"></div></div>
+  <div id="steps"><div class="step-panel visible" id="step-0"><span class="step-badge sb-investigate">Step 1 — Understand</span><div class="step-title">Identify the symptom</div><div class="step-subtitle">Connection refused means the port is closed. Connection timed out means a firewall is dropping packets.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">Test from outside the machine first. The error message tells you which layer is broken.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Test from outside — note the exact error</div><div class="term"><span class="t-p">$ </span><span class="t-c">curl http://<server-ip></span>
+<span class="t-e">curl: (7) Failed to connect — <span class="t-h">Connection timed out</span></span></div><div class="look-box"><div class="look-lbl">Refused vs timed out</div><div class="look-item"><span class="look-dot" style="background:#f05c5c"></span>Connection refused = port reached OS but nothing listening (service issue)</div><div class="look-item"><span class="look-dot" style="background:#f0a04a"></span>Connection timed out = packets dropped silently. This is a firewall.</div></div></div><div class="sub-step"><div class="sub-step-title">Confirm the service itself is fine locally</div><div class="term"><span class="t-p">$ </span><span class="t-c">curl -s -o /dev/null -w "%{http_code}" http://localhost</span>
+<span class="t-ok">200</span><span class="t-cm">  ← works locally</span></div></div></div><div class="tip-box">If it works locally but times out remotely, the service is fine. The block is between the internet and the process.</div></div><div class="step-panel" id="step-1"><span class="step-badge sb-diagnose">Step 2 — Check logs</span><div class="step-title">Confirm the firewall is dropping traffic</div><div class="step-subtitle">Check ufw status and look at the block log.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">This tells you whether traffic is arriving and being blocked, or not arriving at all.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Check ufw rules — look for missing allow rules</div><div class="term"><span class="t-p">$ </span><span class="t-c">ufw status verbose</span>
+<span class="t-ok">Status: active</span>
+<span class="t-e">Default: <span class="t-h">deny (incoming)</span></span>
+<span class="t-ok">22/tcp    ALLOW IN   Anywhere</span>
+<span class="t-e"><span class="t-h">(80 and 443 are absent)</span></span></div></div><div class="sub-step"><div class="sub-step-title">Confirm blocks in the ufw log</div><div class="term"><span class="t-p">$ </span><span class="t-c">grep "UFW BLOCK" /var/log/ufw.log | tail -5</span>
+<span class="t-e">[UFW BLOCK] IN=eth0 SRC=203.0.113.5 DPT=<span class="t-h">80</span></span></div><div class="info-box">Packets are arriving (SRC is visible) but ufw is dropping them. OS-level block confirmed.</div></div></div><div class="tip-box">On AWS there are two firewall layers: ufw on the OS, and the Security Group in the AWS console. Both must allow the traffic.</div></div><div class="step-panel" id="step-2"><span class="step-badge sb-diagnose">Step 3 — Confirm scope</span><div class="step-title">Check the AWS Security Group as well</div><div class="step-subtitle">On AWS, the Security Group is a second independent firewall layer.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">Even if ufw is fixed, the Security Group may also be blocking the port.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Check inbound rules via AWS CLI</div><div class="term"><span class="t-p">$ </span><span class="t-c">aws ec2 describe-security-groups --query "SecurityGroups[*].IpPermissions"</span>
+<span class="t-e"><span class="t-h">(no rule for port 80 or 443)</span></span></div></div><div class="sub-step"><div class="sub-step-title">Test from another machine with nc</div><div class="term"><span class="t-p">$ </span><span class="t-c">nc -zv <server-ip> 80</span>
+<span class="t-e">nc: connect failed: <span class="t-h">Connection timed out</span></span>
+<span class="t-cm">  ← still blocked after fixing ufw = Security Group is also blocking</span></div></div></div></div><div class="step-panel" id="step-3"><span class="step-badge sb-fix">Step 4 — Fix</span><div class="step-title">Open the port at both layers</div><div class="step-subtitle">Fix ufw first, then the AWS Security Group.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">Open 80 and 443 together — there is no point fixing HTTP without HTTPS.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Add ufw allow rules</div><div class="term"><span class="t-p">$ </span><span class="t-c">ufw allow 80/tcp</span>
+<span class="t-ok">Rule added</span>
+<span class="t-p">$ </span><span class="t-c">ufw allow 443/tcp</span>
+<span class="t-ok">Rule added</span></div></div><div class="sub-step"><div class="sub-step-title">Add inbound rule to AWS Security Group</div><div class="term"><span class="t-p">$ </span><span class="t-c">aws ec2 authorize-security-group-ingress --group-id sg-xxx --protocol tcp --port 80 --cidr 0.0.0.0/0</span>
+<span class="t-ok">{ "Return": true }</span></div><div class="info-box">If you do not have AWS CLI access, add the rule in the EC2 console under Security Groups → Inbound rules.</div></div></div></div><div class="step-panel" id="step-4"><span class="step-badge sb-verify">Step 5 — Verify</span><div class="step-title">Confirm reachable from outside</div><div class="step-subtitle">Do not just check ufw status — test an actual external connection.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">A rule existing in ufw does not prove traffic flows. Test end-to-end.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Confirm rules are in place</div><div class="term"><span class="t-p">$ </span><span class="t-c">ufw status numbered</span>
+<span class="t-ok">[ 1] 22/tcp   ALLOW IN  Anywhere</span>
+<span class="t-ok">[ 2] 80/tcp   ALLOW IN  Anywhere</span>
+<span class="t-ok">[ 3] 443/tcp  ALLOW IN  Anywhere</span></div></div><div class="sub-step"><div class="sub-step-title">Test from outside the machine</div><div class="term"><span class="t-p">$ </span><span class="t-c">nc -zv <server-ip> 80</span>
+<span class="t-ok">Connection to port 80 <span class="t-h">succeeded!</span></span>
+<span class="t-p">$ </span><span class="t-c">curl -s -o /dev/null -w "%{http_code}" http://<server-ip></span>
+<span class="t-ok">200</span></div></div></div><div class="say-box"><div class="say-lbl">Closing summary</div><div class="say-txt">"Port 80 reachable externally, HTTP 200. Fixed ufw and the AWS Security Group — both were missing allow rules for port 80."</div></div></div></div>
+  <div class="step-nav">
+    <button id="btn-prev" onclick="prevStep()" disabled>&#8592; Back</button>
+    <span class="step-counter" id="counter">1 / 5</span>
+    <button id="btn-next" class="primary" onclick="nextStep()">Next &#8594;</button>
+  </div>
+  <div class="scenario-nav"><a class="prev" href="disk.html"><span>&#8592;</span><div><div class="sn-hint">Previous</div><div class="sn-label">Full /var partition</div></div></a><a class="next" href="ssh.html"><div><div class="sn-hint">Next</div><div class="sn-label">SSH misconfiguration</div></div><span>&#8594;</span></a></div>
+</div>
+<footer>
+  <div>Linux Troubleshooting Guide &mdash; Ubuntu / AWS EC2</div>
+  <div>Scenario 3 of 20</div>
+</footer>
+<script>
+const TOTAL=5;let cur=0;
+function goStep(n){document.getElementById('step-'+cur).classList.remove('visible');cur=n;document.getElementById('step-'+cur).classList.add('visible');upd();window.scrollTo({top:0,behavior:'smooth'});}
+function nextStep(){if(cur<TOTAL-1)goStep(cur+1);}
+function prevStep(){if(cur>0)goStep(cur-1);}
+function upd(){
+  document.querySelectorAll('.sp').forEach((b,i)=>{b.classList.remove('active','done');if(i<cur)b.classList.add('done');else if(i===cur)b.classList.add('active');});
+  document.getElementById('counter').textContent=(cur+1)+' / '+TOTAL;
+  document.getElementById('btn-prev').disabled=cur===0;
+  const nb=document.getElementById('btn-next');
+  if(cur===TOTAL-1){nb.textContent='Done ✓';nb.classList.remove('primary');}else{nb.textContent='Next →';nb.classList.add('primary');}
+}
+upd();
+</script>
+</body>
+</html>

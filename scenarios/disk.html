@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Full /var partition &mdash; Linux Troubleshooting Guide</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header>
+  <a href="/" class="logo"><div class="logo-mark">LT</div>Linux<span>Troubleshooting</span></a>
+  <nav><a class="nav-back" href="/">&#8592; All scenarios</a></nav>
+</header>
+<div class="scenario-page">
+  <div class="scenario-page-header">
+    <div class="scenario-page-icon" style="background:rgba(240,160,74,.15)">💾</div>
+    <div>
+      <div class="scenario-page-title">Full /var partition</div>
+      <div class="scenario-page-tag">storage &middot; 5 steps &middot; Ubuntu / AWS EC2</div>
+    </div>
+  </div>
+  <div class="stepper-progress"><div class="sp active" onclick="goStep(0)"></div><div class="sp" onclick="goStep(1)"></div><div class="sp" onclick="goStep(2)"></div><div class="sp" onclick="goStep(3)"></div><div class="sp" onclick="goStep(4)"></div></div>
+  <div id="steps"><div class="step-panel visible" id="step-0"><span class="step-badge sb-investigate">Step 1 — Understand</span><div class="step-title">Confirm the disk is full</div><div class="step-subtitle">A full disk silently breaks writes across all services. Always check df -h early.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">Run df -h immediately — it is one of the first things to check on any broken system.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Check disk usage across all partitions</div><div class="term"><span class="t-p">$ </span><span class="t-c">df -h</span>
+<span class="t-o">Filesystem    Size  Used  Avail Use%  Mounted on</span>
+<span class="t-e">/dev/xvdb1     40G   40G     0  <span class="t-h">100%</span> /var</span></div><div class="look-box"><div class="look-lbl">What to look for</div><div class="look-item"><span class="look-dot" style="background:#f05c5c"></span>Any partition at 100% — writes to that mount will fail immediately</div><div class="look-item"><span class="look-dot" style="background:#f0a04a"></span>Partitions at 90%+ — investigate before they fill up</div><div class="look-item"><span class="look-dot" style="background:#4f8ef7"></span>Note which partition is full — /var, /, /tmp each have different culprits</div></div></div><div class="sub-step"><div class="sub-step-title">Also check inode exhaustion — a different kind of full</div><div class="term"><span class="t-p">$ </span><span class="t-c">df -i</span>
+<span class="t-e">/dev/xvdb1  2621440  2621440  0  <span class="t-h">100%</span> /var</span></div><div class="info-box">Inodes full = too many small files. df -h may show free space but writes still fail. Different fix.</div></div></div><div class="tip-box">Say: "/var is at 100%. Everything writing to logs, databases, or cache will be failing. Let me find what is filling it."</div></div><div class="step-panel" id="step-1"><span class="step-badge sb-diagnose">Step 2 — Check logs</span><div class="step-title">Confirm from logs what is affected</div><div class="step-subtitle">Check journalctl for "no space" errors to confirm disk is the root cause.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">Before deleting anything, confirm the error in logs.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Look for no space errors in recent logs</div><div class="term"><span class="t-p">$ </span><span class="t-c">journalctl -xe | grep -i "no space" | tail -10</span>
+<span class="t-e">mysqld: <span class="t-h">No space left on device</span></span>
+<span class="t-e">nginx: open() failed (28: <span class="t-h">No space left on device</span>)</span></div></div></div><div class="tip-box">"No space left on device" across multiple services confirms disk is the root cause, not a bug in any individual service."</div></div><div class="step-panel" id="step-2"><span class="step-badge sb-diagnose">Step 3 — Find the culprit</span><div class="step-title">Find what is using the space</div><div class="step-subtitle">Work top-down — partition to directory to file.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">Never delete anything without knowing what it is first.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Find the biggest directories</div><div class="term"><span class="t-p">$ </span><span class="t-c">du -sh /var/* | sort -rh | head -10</span>
+<span class="t-h">38G  /var/log</span>
+<span class="t-o">1.2G  /var/lib</span></div></div><div class="sub-step"><div class="sub-step-title">Drill into the biggest one</div><div class="term"><span class="t-p">$ </span><span class="t-c">du -sh /var/log/* | sort -rh | head -10</span>
+<span class="t-h">35G  /var/log/syslog</span>
+<span class="t-o">2.1G  /var/log/nginx</span></div></div></div><div class="warn-box">Check what a file is before deleting it. <code class="ic">tail -5 /var/log/syslog</code> confirms it is just a log file.</div></div><div class="step-panel" id="step-3"><span class="step-badge sb-fix">Step 4 — Fix</span><div class="step-title">Free the space</div><div class="step-subtitle">Use the safest method first. Truncate open log files rather than deleting them.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">Deleting a file that a running process has open does not free space until the process closes it.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Truncate a bloated log file safely</div><div class="term"><span class="t-p">$ </span><span class="t-c">truncate -s 0 /var/log/syslog</span>
+<span class="t-p">$ </span><span class="t-c">ls -lh /var/log/syslog</span>
+<span class="t-ok">-rw-r----- 1 syslog adm 0 /var/log/syslog</span></div></div><div class="sub-step"><div class="sub-step-title">Trim the systemd journal</div><div class="term"><span class="t-p">$ </span><span class="t-c">journalctl --vacuum-size=200M</span>
+<span class="t-ok">Vacuuming done, freed 2.1G of archived journals.</span></div></div><div class="sub-step"><div class="sub-step-title">Remove old compressed log files</div><div class="term"><span class="t-p">$ </span><span class="t-c">find /var/log -name "*.gz" -mtime +7 -delete</span></div></div><div class="sub-step"><div class="sub-step-title">Fix log rotation so this does not recur</div><div class="term"><span class="t-p">$ </span><span class="t-c">logrotate -f /etc/logrotate.conf</span>
+<span class="t-p">$ </span><span class="t-c">systemctl status logrotate.timer</span></div></div></div><div class="tip-box">truncate -s 0 sets the file to zero bytes without deleting it. Safe for files held open by running processes.</div></div><div class="step-panel" id="step-4"><span class="step-badge sb-verify">Step 5 — Verify</span><div class="step-title">Confirm space is free and services recover</div><div class="step-subtitle">Check df -h again, restart affected services.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">Verify both disk usage and that the services that were failing are now healthy.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Confirm free space</div><div class="term"><span class="t-p">$ </span><span class="t-c">df -h /var</span>
+<span class="t-ok">/dev/xvdb1  40G  1.8G  <span class="t-h">38G</span>   5% /var</span></div></div><div class="sub-step"><div class="sub-step-title">Restart and check affected services</div><div class="term"><span class="t-p">$ </span><span class="t-c">systemctl restart nginx mysql</span>
+<span class="t-p">$ </span><span class="t-c">systemctl status nginx mysql</span>
+<span class="t-ok">Active: active (running)</span></div></div></div><div class="say-box"><div class="say-lbl">Closing summary</div><div class="say-txt">"Disk at 5%, both services running. Root cause was an unbounded syslog — 35GB. Truncated it, vacuumed the journal, forced log rotation."</div></div></div></div>
+  <div class="step-nav">
+    <button id="btn-prev" onclick="prevStep()" disabled>&#8592; Back</button>
+    <span class="step-counter" id="counter">1 / 5</span>
+    <button id="btn-next" class="primary" onclick="nextStep()">Next &#8594;</button>
+  </div>
+  <div class="scenario-nav"><a class="prev" href="systemd.html"><span>&#8592;</span><div><div class="sn-hint">Previous</div><div class="sn-label">Systemd service failed to start</div></div></a><a class="next" href="firewall.html"><div><div class="sn-hint">Next</div><div class="sn-label">Firewall blocking a port</div></div><span>&#8594;</span></a></div>
+</div>
+<footer>
+  <div>Linux Troubleshooting Guide &mdash; Ubuntu / AWS EC2</div>
+  <div>Scenario 2 of 20</div>
+</footer>
+<script>
+const TOTAL=5;let cur=0;
+function goStep(n){document.getElementById('step-'+cur).classList.remove('visible');cur=n;document.getElementById('step-'+cur).classList.add('visible');upd();window.scrollTo({top:0,behavior:'smooth'});}
+function nextStep(){if(cur<TOTAL-1)goStep(cur+1);}
+function prevStep(){if(cur>0)goStep(cur-1);}
+function upd(){
+  document.querySelectorAll('.sp').forEach((b,i)=>{b.classList.remove('active','done');if(i<cur)b.classList.add('done');else if(i===cur)b.classList.add('active');});
+  document.getElementById('counter').textContent=(cur+1)+' / '+TOTAL;
+  document.getElementById('btn-prev').disabled=cur===0;
+  const nb=document.getElementById('btn-next');
+  if(cur===TOTAL-1){nb.textContent='Done ✓';nb.classList.remove('primary');}else{nb.textContent='Next →';nb.classList.add('primary');}
+}
+upd();
+</script>
+</body>
+</html>

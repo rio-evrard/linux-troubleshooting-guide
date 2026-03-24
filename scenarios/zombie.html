@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Zombie processes &mdash; Linux Troubleshooting Guide</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header>
+  <a href="/" class="logo"><div class="logo-mark">LT</div>Linux<span>Troubleshooting</span></a>
+  <nav><a class="nav-back" href="/">&#8592; All scenarios</a></nav>
+</header>
+<div class="scenario-page">
+  <div class="scenario-page-header">
+    <div class="scenario-page-icon" style="background:rgba(240,160,74,.15)">💀</div>
+    <div>
+      <div class="scenario-page-title">Zombie processes</div>
+      <div class="scenario-page-tag">performance &middot; 5 steps &middot; Ubuntu / AWS EC2</div>
+    </div>
+  </div>
+  <div class="stepper-progress"><div class="sp active" onclick="goStep(0)"></div><div class="sp" onclick="goStep(1)"></div><div class="sp" onclick="goStep(2)"></div><div class="sp" onclick="goStep(3)"></div><div class="sp" onclick="goStep(4)"></div></div>
+  <div id="steps"><div class="step-panel visible" id="step-0"><span class="step-badge sb-investigate">Step 1 — Understand</span><div class="step-title">What zombies are and how to spot them</div><div class="step-subtitle">Zombies are finished processes whose parent has not collected their exit status.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">They use no CPU or memory — only a process table slot. kill -9 will NOT work on them.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Spot zombies in the process list</div><div class="term"><span class="t-p">$ </span><span class="t-c">ps aux | grep -w Z</span>
+<span class="t-e">ubuntu  5821  0.0  0.0  <span class="t-h">Z</span>  [backup.sh] <defunct></span>
+
+<span class="t-p">$ </span><span class="t-c">ps aux | awk '$8=="Z"' | wc -l</span>
+<span class="t-w">47</span>
+
+<span class="t-p">$ </span><span class="t-c">top</span>
+<span class="t-w">Tasks: 189 total, 2 running, 140 sleeping, <span class="t-h">47 zombie</span></span></div><div class="look-box"><div class="look-lbl">Key facts</div><div class="look-item"><span class="look-dot" style="background:#f05c5c"></span>STAT = Z and <defunct> in the COMMAND column</div><div class="look-item"><span class="look-dot" style="background:#f0a04a"></span>0% CPU, 0 memory — they only hold a process table slot</div><div class="look-item"><span class="look-dot" style="background:#4f8ef7"></span>kill -9 does nothing — the process is already dead</div></div></div></div><div class="tip-box">"kill -9 will not work on a zombie. The zombie is already finished — the fix is through its parent process."</div></div><div class="step-panel" id="step-1"><span class="step-badge sb-diagnose">Step 2 — Find the parent</span><div class="step-title">Identify which process is not reaping its children</div><div class="step-subtitle">The bug is in the parent, not the zombie.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Find the parent PID of the zombie processes</div><div class="term"><span class="t-p">$ </span><span class="t-c">ps -eo pid,ppid,stat,comm | awk '$3~/Z/'</span>
+<span class="t-o">  PID  PPID STAT COMMAND</span>
+<span class="t-e"> 5821  <span class="t-h">5800</span>  Z  backup.sh</span>
+<span class="t-e"> 5844  <span class="t-h">5800</span>  Z  python3</span>
+<span class="t-cm">  ← all zombies have the same parent: 5800</span></div></div><div class="sub-step"><div class="sub-step-title">Identify the parent</div><div class="term"><span class="t-p">$ </span><span class="t-c">ps -p 5800 -o pid,ppid,comm,cmd</span>
+<span class="t-w"> 5800  1201  node  <span class="t-h">node /var/www/app/worker.js</span></span></div><div class="info-box">The Node.js worker is spawning child processes but not handling SIGCHLD to call wait(). This is the bug.</div></div></div></div><div class="step-panel" id="step-2"><span class="step-badge sb-diagnose">Step 3 — Assess impact</span><div class="step-title">Check if zombies are causing active harm</div><div class="step-subtitle">A few zombies are harmless. Hundreds filling the process table will block new processes.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Check process table headroom</div><div class="term"><span class="t-p">$ </span><span class="t-c">cat /proc/sys/kernel/pid_max</span>
+<span class="t-ok">32768</span>
+<span class="t-p">$ </span><span class="t-c">ps aux | wc -l</span>
+<span class="t-ok">236</span><span class="t-cm">  ← 236 of 32768 used. Not urgent with 47 zombies.</span></div></div><div class="sub-step"><div class="sub-step-title">Try SIGCHLD first — the least disruptive option</div><div class="term"><span class="t-p">$ </span><span class="t-c">kill -SIGCHLD 5800</span>
+<span class="t-p">$ </span><span class="t-c">ps aux | awk '$8=="Z"' | wc -l</span>
+<span class="t-w">47</span><span class="t-cm">  ← still there. Parent is ignoring SIGCHLD. Must restart.</span></div></div></div></div><div class="step-panel" id="step-3"><span class="step-badge sb-fix">Step 4 — Fix</span><div class="step-title">Restart the parent service</div><div class="step-subtitle">When the parent dies, all zombie children are reparented to PID 1. Init immediately reaps them.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">This is why restarting the parent works — not killing the zombies directly.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Restart the parent service</div><div class="term"><span class="t-p">$ </span><span class="t-c">systemctl restart myapp</span>
+<span class="t-p">$ </span><span class="t-c">ps aux | awk '$8=="Z"' | wc -l</span>
+<span class="t-ok">0</span><span class="t-cm">  ← all reaped by init</span></div></div><div class="sub-step"><div class="sub-step-title">Note the permanent fix for the dev team</div><div class="term"><span class="t-cm">// The real fix is in the app code:</span>
+<span class="t-e">// BROKEN: spawns child with no exit handler</span>
+<span class="t-e">const child = spawn('backup.sh');</span>
+
+<span class="t-ok">// FIXED:</span>
+<span class="t-ok">const child = spawn('backup.sh');</span>
+<span class="t-ok">child.on('exit', (code) => { /* handle */ });</span></div></div></div><div class="warn-box">Never reboot the server just to clear zombies. Restarting the parent service takes seconds and causes no unnecessary downtime.</div></div><div class="step-panel" id="step-4"><span class="step-badge sb-verify">Step 5 — Verify</span><div class="step-title">Confirm zero zombies and stable</div><div class="step-subtitle">Watch the process table to confirm zombies are not accumulating again.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Confirm zero zombies</div><div class="term"><span class="t-p">$ </span><span class="t-c">ps aux | awk '$8=="Z"'</span>
+<span class="t-ok">(no output)</span>
+
+<span class="t-p">$ </span><span class="t-c">top</span>
+<span class="t-ok">Tasks: 142 total, 1 running, 141 sleeping, <span class="t-h">0 zombie</span></span></div></div><div class="sub-step"><div class="sub-step-title">Watch for recurrence over a few minutes</div><div class="term"><span class="t-p">$ </span><span class="t-c">watch -n 10 "ps aux | awk '$8=="Z"' | wc -l"</span>
+<span class="t-ok">0</span>
+<span class="t-ok">0</span><span class="t-cm">  ← stable</span></div></div></div><div class="say-box"><div class="say-lbl">Closing summary</div><div class="say-txt">"All 47 zombies cleared. Service stable. Root cause: Node.js worker not handling SIGCHLD. Immediate fix: restart parent. Permanent fix: add child exit handler in the application code."</div></div></div></div>
+  <div class="step-nav">
+    <button id="btn-prev" onclick="prevStep()" disabled>&#8592; Back</button>
+    <span class="step-counter" id="counter">1 / 5</span>
+    <button id="btn-next" class="primary" onclick="nextStep()">Next &#8594;</button>
+  </div>
+  <div class="scenario-nav"><a class="prev" href="database.html"><span>&#8592;</span><div><div class="sn-hint">Previous</div><div class="sn-label">App can't connect to database</div></div></a><a class="next" href="nginx502.html"><div><div class="sn-hint">Next</div><div class="sn-label">502 Bad Gateway — Nginx reverse proxy</div></div><span>&#8594;</span></a></div>
+</div>
+<footer>
+  <div>Linux Troubleshooting Guide &mdash; Ubuntu / AWS EC2</div>
+  <div>Scenario 10 of 20</div>
+</footer>
+<script>
+const TOTAL=5;let cur=0;
+function goStep(n){document.getElementById('step-'+cur).classList.remove('visible');cur=n;document.getElementById('step-'+cur).classList.add('visible');upd();window.scrollTo({top:0,behavior:'smooth'});}
+function nextStep(){if(cur<TOTAL-1)goStep(cur+1);}
+function prevStep(){if(cur>0)goStep(cur-1);}
+function upd(){
+  document.querySelectorAll('.sp').forEach((b,i)=>{b.classList.remove('active','done');if(i<cur)b.classList.add('done');else if(i===cur)b.classList.add('active');});
+  document.getElementById('counter').textContent=(cur+1)+' / '+TOTAL;
+  document.getElementById('btn-prev').disabled=cur===0;
+  const nb=document.getElementById('btn-next');
+  if(cur===TOTAL-1){nb.textContent='Done ✓';nb.classList.remove('primary');}else{nb.textContent='Next →';nb.classList.add('primary');}
+}
+upd();
+</script>
+</body>
+</html>

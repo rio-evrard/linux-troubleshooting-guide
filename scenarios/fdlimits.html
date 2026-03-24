@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>File descriptor limits exhausted &mdash; Linux Troubleshooting Guide</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header>
+  <a href="/" class="logo"><div class="logo-mark">LT</div>Linux<span>Troubleshooting</span></a>
+  <nav><a class="nav-back" href="/">&#8592; All scenarios</a></nav>
+</header>
+<div class="scenario-page">
+  <div class="scenario-page-header">
+    <div class="scenario-page-icon" style="background:rgba(124,92,252,.15)">📂</div>
+    <div>
+      <div class="scenario-page-title">File descriptor limits exhausted</div>
+      <div class="scenario-page-tag">performance &middot; 5 steps &middot; Ubuntu / AWS EC2</div>
+    </div>
+  </div>
+  <div class="stepper-progress"><div class="sp active" onclick="goStep(0)"></div><div class="sp" onclick="goStep(1)"></div><div class="sp" onclick="goStep(2)"></div><div class="sp" onclick="goStep(3)"></div><div class="sp" onclick="goStep(4)"></div></div>
+  <div id="steps"><div class="step-panel visible" id="step-0"><span class="step-badge sb-investigate">Step 1 — Understand</span><div class="step-title">Recognise the "Too many open files" error</div><div class="step-subtitle">This is an OS limit on how many file descriptors a process can hold open at once.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">The default limit of 1024 is too low for production services. Read the error carefully.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Find the error in service logs</div><div class="term"><span class="t-p">$ </span><span class="t-c">journalctl -u nginx -n 20 | grep -i "too many\|open files"</span>
+<span class="t-e">nginx: <span class="t-h">accept4() failed (24: Too many open files)</span></span>
+<span class="t-e">nginx: open() failed (24: <span class="t-h">Too many open files</span>)</span></div></div><div class="sub-step"><div class="sub-step-title">Check current FD usage vs the limit</div><div class="term"><span class="t-p">$ </span><span class="t-c">cat /proc/$(pidof nginx)/limits | grep "open files"</span>
+<span class="t-w">Max open files  <span class="t-h">1024</span>  1024  files</span>
+
+<span class="t-p">$ </span><span class="t-c">ls /proc/$(pidof nginx)/fd | wc -l</span>
+<span class="t-h">1021</span><span class="t-cm">  ← at 99.7% of the limit!</span></div></div></div><div class="tip-box">"Process is at 1021 of 1024. When it hits 1024, every new connection, file open, and log write fails."</div></div><div class="step-panel" id="step-1"><span class="step-badge sb-diagnose">Step 2 — Check logs</span><div class="step-title">Confirm the limit source</div><div class="step-subtitle">The limit can come from three places. For systemd services, the unit file controls it.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Check what limit is set in the systemd unit</div><div class="term"><span class="t-p">$ </span><span class="t-c">systemctl show nginx | grep LimitNOFILE</span>
+<span class="t-e">LimitNOFILE=<span class="t-h">1024</span></span><span class="t-cm">  ← systemd is enforcing the old default</span></div></div><div class="sub-step"><div class="sub-step-title">Check the system-wide kernel limit</div><div class="term"><span class="t-p">$ </span><span class="t-c">sysctl fs.file-max</span>
+<span class="t-ok">fs.file-max = 100000</span><span class="t-cm">  ← kernel is fine, not the bottleneck</span></div></div></div><div class="info-box">For systemd-managed services, /etc/security/limits.conf has no effect. The limit must be set in the systemd unit or via a drop-in override.</div></div><div class="step-panel" id="step-2"><span class="step-badge sb-diagnose">Step 3 — Confirm</span><div class="step-title">Understand what is consuming the FDs</div><div class="step-subtitle">High FD usage may be normal for a busy server, or may indicate a file descriptor leak.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">See what types of FDs the process has open</div><div class="term"><span class="t-p">$ </span><span class="t-c">lsof -p $(pidof nginx) | awk '{print $5}' | sort | uniq -c | sort -rn | head</span>
+<span class="t-ok">   892 IPv4</span><span class="t-cm">  ← 892 open network sockets — normal for a busy nginx</span>
+<span class="t-ok">    80 REG</span><span class="t-cm">   ← 80 regular files</span></div></div></div><div class="tip-box">"892 sockets under load is expected for a busy nginx. This is a limit configuration problem, not a leak. The fix is raising LimitNOFILE."</div></div><div class="step-panel" id="step-3"><span class="step-badge sb-fix">Step 4 — Fix</span><div class="step-title">Raise the limit with a systemd drop-in</div><div class="step-subtitle">Use systemctl edit — safer than modifying the unit file directly.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">A drop-in override survives package upgrades.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Create a drop-in override</div><div class="term"><span class="t-p">$ </span><span class="t-c">systemctl edit nginx</span>
+<span class="t-cm"># Add in the editor:</span>
+<span class="t-ok">[Service]</span>
+<span class="t-ok">LimitNOFILE=65536</span>
+
+<span class="t-cm"># This creates: /etc/systemd/system/nginx.service.d/override.conf</span></div></div><div class="sub-step"><div class="sub-step-title">Reload and restart</div><div class="term"><span class="t-p">$ </span><span class="t-c">systemctl daemon-reload</span>
+<span class="t-p">$ </span><span class="t-c">systemctl restart nginx</span>
+<span class="t-p">$ </span><span class="t-c">systemctl show nginx | grep LimitNOFILE</span>
+<span class="t-ok">LimitNOFILE=<span class="t-h">65536</span></span></div></div></div><div class="tip-box">65536 is a sensible production value. For very high-traffic servers multiply concurrent connections by 3 (one each for connection, log, upstream socket).</div></div><div class="step-panel" id="step-4"><span class="step-badge sb-verify">Step 5 — Verify</span><div class="step-title">Confirm new limit is in effect</div><div class="step-subtitle">Check inside the running process.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Confirm new limit in the running process</div><div class="term"><span class="t-p">$ </span><span class="t-c">cat /proc/$(pidof nginx)/limits | grep "open files"</span>
+<span class="t-ok">Max open files  <span class="t-h">65536</span>  65536  files</span>
+
+<span class="t-p">$ </span><span class="t-c">journalctl -u nginx --since "2 min ago" | grep -i "too many"</span>
+<span class="t-ok">(no output — errors gone)</span></div></div></div><div class="say-box"><div class="say-lbl">Closing summary</div><div class="say-txt">"FD limit raised from 1024 to 65536 via systemd drop-in. Process now at 1021 of 65536 (1.6%). EMFILE errors are gone."</div></div></div></div>
+  <div class="step-nav">
+    <button id="btn-prev" onclick="prevStep()" disabled>&#8592; Back</button>
+    <span class="step-counter" id="counter">1 / 5</span>
+    <button id="btn-next" class="primary" onclick="nextStep()">Next &#8594;</button>
+  </div>
+  <div class="scenario-nav"><a class="prev" href="nginx502.html"><span>&#8592;</span><div><div class="sn-hint">Previous</div><div class="sn-label">502 Bad Gateway — Nginx reverse proxy</div></div></a><a class="next" href="ntpskew.html"><div><div class="sn-hint">Next</div><div class="sn-label">Clock skew / NTP broken</div></div><span>&#8594;</span></a></div>
+</div>
+<footer>
+  <div>Linux Troubleshooting Guide &mdash; Ubuntu / AWS EC2</div>
+  <div>Scenario 12 of 20</div>
+</footer>
+<script>
+const TOTAL=5;let cur=0;
+function goStep(n){document.getElementById('step-'+cur).classList.remove('visible');cur=n;document.getElementById('step-'+cur).classList.add('visible');upd();window.scrollTo({top:0,behavior:'smooth'});}
+function nextStep(){if(cur<TOTAL-1)goStep(cur+1);}
+function prevStep(){if(cur>0)goStep(cur-1);}
+function upd(){
+  document.querySelectorAll('.sp').forEach((b,i)=>{b.classList.remove('active','done');if(i<cur)b.classList.add('done');else if(i===cur)b.classList.add('active');});
+  document.getElementById('counter').textContent=(cur+1)+' / '+TOTAL;
+  document.getElementById('btn-prev').disabled=cur===0;
+  const nb=document.getElementById('btn-next');
+  if(cur===TOTAL-1){nb.textContent='Done ✓';nb.classList.remove('primary');}else{nb.textContent='Next →';nb.classList.add('primary');}
+}
+upd();
+</script>
+</body>
+</html>

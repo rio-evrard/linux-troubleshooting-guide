@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Linux Troubleshooting Guide</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/style.css">
+<script src="https://cdn.jsdelivr.net/npm/marked@12/marked.min.js"></script>
+</head>
+<body>
+
+<header>
+  <a href="/" class="logo">
+    <div class="logo-mark">LT</div>
+    Linux<span>Troubleshooting</span>
+  </a>
+  <nav>
+    <a href="#quickref">Commands</a>
+    <a href="#scenarios">Scenarios</a>
+    <a href="#theory">Theory</a>
+  </nav>
+</header>
+
+<!-- QUICK REF -->
+<section class="quickref-section" id="quickref">
+  <div class="qr-header">
+    <div class="qr-title">Quick reference — interview cheat sheet</div>
+    <div class="qr-sub">Key commands across all scenarios. Click any category to expand.</div>
+  </div>
+  <div id="qr-grid"></div>
+</section>
+
+<section class="scenarios-section" id="scenarios">
+  <div class="section-header">
+    <div class="section-title">Full scenario walkthroughs</div>
+    <div class="section-count" id="count-label">20 total</div>
+  </div>
+
+  <div class="filter-row">
+    <button class="filter-btn active" data-filter="all">All</button>
+    <button class="filter-btn" data-filter="service">Services</button>
+    <button class="filter-btn" data-filter="network">Network</button>
+    <button class="filter-btn" data-filter="storage">Storage</button>
+    <button class="filter-btn" data-filter="performance">Performance</button>
+    <button class="filter-btn" data-filter="access">Access</button>
+  </div>
+
+  <div class="scenario-grid" id="scenario-grid"></div>
+</section>
+
+<section class="theory-section" id="theory">
+  <div class="section-header">
+    <div class="section-title">Theory</div>
+  </div>
+  <p class="theory-intro">Loaded from <code>theory.md</code> — edit the file to update this page.</p>
+  <div id="theory-content" class="theory-md" aria-busy="true">
+    <p class="theory-loading">Loading theory…</p>
+  </div>
+</section>
+
+<footer>
+  <div>Linux Troubleshooting Guide — Ubuntu</div>
+</footer>
+
+<script>
+const SCENARIOS = [
+  { id: 'systemd',  title: 'Systemd service failed to start',   category: 'service',     icon: '⚙️',  iconBg: 'rgba(79,142,247,.15)',  commands: ['systemctl status', 'journalctl -xe', 'nginx -t', 'ss -tlnp'] },
+  { id: 'disk',     title: 'Full /var partition',               category: 'storage',     icon: '💾',  iconBg: 'rgba(240,160,74,.15)',  commands: ['df -h', 'df -i', 'du -sh', 'truncate', 'journalctl --vacuum'] },
+  { id: 'firewall', title: 'Firewall blocking a port',          category: 'network',     icon: '🔥',  iconBg: 'rgba(240,92,92,.15)',   commands: ['ufw status', 'iptables -L', 'nc -zv', 'ss -tlnp', 'aws ec2'] },
+  { id: 'ssh',      title: 'SSH misconfiguration',              category: 'access',      icon: '🔐',  iconBg: 'rgba(124,92,252,.15)',  commands: ['ssh -vvv', 'sshd -t', 'chmod 700/600', 'auth.log'] },
+  { id: 'cpu',      title: 'High CPU / memory usage',           category: 'performance', icon: '📊',  iconBg: 'rgba(240,92,92,.15)',   commands: ['top', 'ps aux', 'strace -p', 'kill -15', 'free -h'] },
+  { id: 'dns',      title: 'DNS resolution broken',             category: 'network',     icon: '🌐',  iconBg: 'rgba(46,196,182,.15)',  commands: ['dig', 'nslookup', 'resolvectl', '/etc/resolv.conf'] },
+  { id: 'tls',      title: 'Certificate expired / TLS errors',  category: 'service',     icon: '🔒',  iconBg: 'rgba(50,194,122,.15)',  commands: ['openssl s_client', 'openssl x509', 'certbot renew'] },
+  { id: 'cron',     title: 'Cron job not running',              category: 'service',     icon: '⏰',  iconBg: 'rgba(124,92,252,.15)',  commands: ['crontab -l', 'grep CRON syslog', 'env -i', 'set -euo'] },
+  { id: 'database', title: "App can't connect to database",     category: 'service',     icon: '🗄️', iconBg: 'rgba(79,142,247,.15)',  commands: ['ss -tlnp :3306', 'mysql -u root', 'nc -zv', 'GRANT'] },
+  { id: 'zombie',   title: 'Zombie processes & defunct states', category: 'performance', icon: '💀',  iconBg: 'rgba(240,160,74,.15)',  commands: ['ps aux | grep Z', 'ps -eo ppid', 'kill -SIGCHLD', 'wait()'] },
+  { id: 'nginx502',  title: '502 Bad Gateway — Nginx reverse proxy',  category: 'network',     icon: '🔀',  iconBg: 'rgba(240,92,92,.15)',   commands: ['nginx error.log', 'ss -tlnp', 'proxy_pass', 'curl -I'] },
+  { id: 'fdlimits',  title: 'File descriptor limits exhausted',        category: 'performance', icon: '📂',  iconBg: 'rgba(124,92,252,.15)',  commands: ['ulimit -n', 'lsof -p', '/proc/limits', 'systemctl edit'] },
+  { id: 'ntpskew',   title: 'Clock skew / NTP broken',                 category: 'service',     icon: '🕐',  iconBg: 'rgba(46,196,182,.15)',  commands: ['timedatectl', 'systemd-timesyncd', 'ntpdate', 'date'] },
+  { id: 'lvmresize', title: 'LVM not extended after EBS resize',       category: 'storage',     icon: '💽',  iconBg: 'rgba(240,160,74,.15)',  commands: ['lsblk', 'growpart', 'pvresize', 'lvextend', 'resize2fs'] },
+  { id: 'readonly',  title: 'Read-only filesystem after crash',        category: 'storage',     icon: '🔴',  iconBg: 'rgba(240,92,92,.15)',   commands: ['dmesg | grep EXT4', 'tune2fs', 'fsck', 'mount -o remount'] },
+  { id: 'timewait',  title: 'TIME_WAIT socket exhaustion',             category: 'network',     icon: '⏳',  iconBg: 'rgba(79,142,247,.15)',  commands: ['ss -s', 'tcp_tw_reuse', 'ip_local_port_range', 'keepalive'] },
+  { id: 'nginx_upstream_timeout', title: '504 Gateway Timeout — slow upstream',     category: 'network',     icon: '⏱️',  iconBg: 'rgba(240,160,74,.15)',  commands: ['proxy_read_timeout', 'gunicorn --timeout', 'ss -tn', 'strace -p'] },
+  { id: 'env_var_missing',        title: 'App fails — missing environment variable', category: 'service',     icon: '🔑',  iconBg: 'rgba(124,92,252,.15)',  commands: ['EnvironmentFile', 'env -i', '/proc/environ', 'systemctl edit'] },
+  { id: 'permission_denied_app',  title: 'App permission denied on file/directory',  category: 'access',      icon: '🚫',  iconBg: 'rgba(240,92,92,.15)',   commands: ['namei -l', 'ls -la', 'usermod -aG', 'chown / chmod'] },
+  { id: 'swap_exhausted',         title: 'Swap space exhausted — system unresponsive', category: 'performance', icon: '🌡️', iconBg: 'rgba(240,92,92,.15)',   commands: ['free -h', 'ps --sort=-%mem', 'vm.swappiness', 'kill -9'] },
+];
+
+const QR_DATA = [
+  { cat:'Services & processes', icon:'⚙️', color:'rgba(79,142,247,.12)', cmds:[
+    {cmd:'systemctl list-units --failed',              note:'all failed units at a glance'},
+    {cmd:'systemctl status <svc>',                     note:'state + last log lines + PID'},
+    {cmd:'journalctl -u <svc> -n 50 --no-pager',      note:'full unit log, last 50 lines'},
+    {cmd:'journalctl -xe',                             note:'recent errors with context'},
+    {cmd:'journalctl --since "10 min ago"',            note:'time-bounded log search'},
+    {cmd:'systemctl restart / reload <svc>',           note:'reload = graceful, no dropped conns'},
+    {cmd:'nginx -t',                                   note:'validate config before restarting'},
+    {cmd:'sshd -t',                                    note:'validate sshd_config syntax'},
+    {cmd:'systemctl enable --now <svc>',               note:'start now + enable on boot'},
+  ]},
+  { cat:'Network & firewall', icon:'🌐', color:'rgba(46,196,182,.12)', cmds:[
+    {cmd:'ss -tlnp',                                   note:'all listening ports + owning PID'},
+    {cmd:'ss -tlnp | grep :<port>',                    note:'what is listening on a specific port'},
+    {cmd:'nc -zv <host> <port>',                       note:'test TCP reachability'},
+    {cmd:'curl -sv https://host 2>&1 | head -40',      note:'full request + TLS handshake detail'},
+    {cmd:'ufw status verbose',                         note:'current rules + default policy'},
+    {cmd:'ufw allow <port>/tcp',                       note:'open a port persistently'},
+    {cmd:'grep "UFW BLOCK" /var/log/ufw.log | tail',   note:'confirm packets being dropped'},
+    {cmd:'dig <host>',                                 note:'DNS lookup via local resolver'},
+    {cmd:'dig @8.8.8.8 <host>',                       note:'bypass local resolver to test DNS'},
+    {cmd:'resolvectl status',                          note:'current DNS servers + sync status'},
+    {cmd:'ip addr show',                               note:'interfaces and IP addresses'},
+    {cmd:'ip route show',                              note:'routing table'},
+  ]},
+  { cat:'Disk & filesystem', icon:'💾', color:'rgba(240,160,74,.12)', cmds:[
+    {cmd:'df -h',                                      note:'disk usage — always run this early'},
+    {cmd:'df -i',                                      note:'inode exhaustion — separate problem'},
+    {cmd:'du -sh /var/* | sort -rh | head -10',        note:'find the biggest directories'},
+    {cmd:'du -sh /* 2>/dev/null | sort -rh | head',    note:'top-level space consumers'},
+    {cmd:'truncate -s 0 <file>',                       note:'free space, safe for open file handles'},
+    {cmd:'journalctl --vacuum-size=500M',              note:'trim systemd journal to 500MB'},
+    {cmd:'find /var/log -name "*.gz" -mtime +7 -delete', note:'remove old compressed logs'},
+    {cmd:'lsof | grep deleted',                        note:'files deleted but still held open'},
+    {cmd:'lsblk',                                      note:'block devices + mount points + sizes'},
+    {cmd:'tune2fs -l /dev/sdX | grep state',           note:'filesystem clean/dirty state'},
+    {cmd:'fsck -y /dev/sdX',                           note:'check + auto-repair (unmounted only)'},
+    {cmd:'growpart /dev/xvda 1',                       note:'expand partition after EBS resize'},
+    {cmd:'pvresize && lvextend -l +100%FREE',          note:'extend LVM after partition growth'},
+    {cmd:'resize2fs /dev/mapper/lv',                   note:'grow ext4 to fill logical volume'},
+  ]},
+  { cat:'Performance & resources', icon:'📊', color:'rgba(240,92,92,.12)', cmds:[
+    {cmd:'uptime',                                     note:'load avg — compare 1m vs 5m vs 15m'},
+    {cmd:'nproc',                                      note:'CPU core count — interpret load avg against this'},
+    {cmd:'top  (press P=cpu  M=mem)',                  note:'live process view, sortable'},
+    {cmd:'ps aux --sort=-%cpu | head -10',             note:'top CPU offenders by snapshot'},
+    {cmd:'ps aux --sort=-%mem | head -10',             note:'top memory offenders'},
+    {cmd:'free -h',                                    note:'RAM and swap at a glance'},
+    {cmd:'vmstat 1 5',                                 note:'memory/swap/io/cpu over 5 samples'},
+    {cmd:'iostat -x 1',                                note:'per-disk I/O utilisation + iowait'},
+    {cmd:'strace -p <pid> -c',                         note:'summarise syscalls of running process'},
+    {cmd:'lsof -p <pid>',                              note:'all files + sockets a process has open'},
+    {cmd:'cat /proc/<pid>/limits',                     note:'resource limits of a running process'},
+    {cmd:'kill -15 <pid>',                             note:'graceful SIGTERM — always try first'},
+    {cmd:'kill -9 <pid>',                              note:'force kill — last resort, no cleanup'},
+    {cmd:'ulimit -n',                                  note:'file descriptor limit for current shell'},
+    {cmd:'systemctl edit <svc>',                       note:'drop-in override — e.g. LimitNOFILE=65536'},
+  ]},
+  { cat:'SSH & access', icon:'🔐', color:'rgba(124,92,252,.12)', cmds:[
+    {cmd:'ssh -vvv user@host',                         note:'verbose — pinpoints where handshake fails'},
+    {cmd:'chmod 700 ~/.ssh',                           note:'dir must be 700 — SSH rejects anything looser'},
+    {cmd:'chmod 600 ~/.ssh/authorized_keys',           note:'keys must be 600'},
+    {cmd:'chown -R user:user ~/.ssh',                  note:'owner must match login user'},
+    {cmd:'grep sshd /var/log/auth.log | tail -20',     note:'server-side rejection reason'},
+    {cmd:'sshd -t',                                    note:'validate config before restarting'},
+    {cmd:'grep -E "PubkeyAuth|AllowUsers|Port" /etc/ssh/sshd_config', note:'key sshd settings'},
+    {cmd:'sudo -l',                                    note:'show current user\'s sudo privileges'},
+  ]},
+  { cat:'Logs & diagnostics', icon:'📋', color:'rgba(50,194,122,.12)', cmds:[
+    {cmd:'dmesg | tail -30',                           note:'kernel ring buffer — hardware + FS errors'},
+    {cmd:'dmesg | grep -i "error\\|fail\\|ext4"',     note:'filter kernel errors'},
+    {cmd:'grep -i "error\\|fail" /var/log/syslog | tail -20', note:'syslog quick scan'},
+    {cmd:'grep CRON /var/log/syslog | tail -20',       note:'cron execution history + exit codes'},
+    {cmd:'last reboot',                                note:'reboot history'},
+    {cmd:'who -b',                                     note:'last system boot time'},
+    {cmd:'timedatectl',                                note:'clock, timezone, NTP sync status'},
+    {cmd:'openssl s_client -connect host:443 2>/dev/null | openssl x509 -noout -dates', note:'check live cert expiry'},
+    {cmd:'certbot certificates',                       note:'all certs + expiry + renewal status'},
+  ]},
+  { cat:'Docker', icon:'🐳', color:'rgba(55,138,221,.12)', cmds:[
+    {cmd:'docker ps -a',                               note:'all containers incl. stopped'},
+    {cmd:'docker logs <name> --tail 50 -f',            note:'stream container logs'},
+    {cmd:'docker inspect <name>',                      note:'full config, mounts, env, network'},
+    {cmd:'docker exec -it <name> /bin/sh',             note:'shell into running container'},
+    {cmd:'docker stats',                               note:'live CPU/mem/net/io per container'},
+    {cmd:'docker system df',                           note:'disk usage by images/containers/volumes'},
+    {cmd:'docker system prune -a',                     note:'remove all unused images + stopped containers'},
+    {cmd:'docker network ls && docker network inspect <net>', note:'container networking'},
+    {cmd:'docker compose up -d --force-recreate',      note:'restart stack, pick up config changes'},
+    {cmd:'docker compose logs -f <service>',           note:'follow logs for one service'},
+  ]},
+  { cat:'Node.js / PM2', icon:'🟢', color:'rgba(104,194,68,.12)', cmds:[
+    {cmd:'pm2 list',                                   note:'all processes + status + CPU/mem'},
+    {cmd:'pm2 logs <name> --lines 50',                 note:'recent app logs'},
+    {cmd:'pm2 show <name>',                            note:'full details incl. restart count'},
+    {cmd:'pm2 restart <name>',                         note:'graceful restart'},
+    {cmd:'pm2 save && pm2 startup',                    note:'persist across reboots'},
+    {cmd:'node -e "process.versions" | jq',            note:'Node version details'},
+    {cmd:'npm list --depth=0',                         note:'top-level installed packages'},
+    {cmd:'lsof -i :<port>',                            note:'confirm Node is listening on expected port'},
+    {cmd:'cat /proc/<pid>/environ | tr "\\0" "\\n"',  note:'environment variables of running process'},
+    {cmd:'node --max-old-space-size=2048 app.js',      note:'raise Node heap limit (default ~1.5GB)'},
+  ]},
+  { cat:'Package & system', icon:'📦', color:'rgba(240,92,92,.12)', cmds:[
+    {cmd:'apt-get update && apt-get upgrade -y',       note:'update package lists + upgrade'},
+    {cmd:'apt-get install -f',                         note:'fix broken dependencies'},
+    {cmd:'dpkg -l | grep <name>',                      note:'check if package is installed'},
+    {cmd:'which <cmd> && <cmd> --version',             note:'locate binary + version'},
+    {cmd:'env | sort',                                 note:'all environment variables'},
+    {cmd:'printenv <VAR>',                             note:'value of a specific env var'},
+    {cmd:'crontab -l && cat /etc/cron.d/*',            note:'all scheduled jobs for current user'},
+    {cmd:'systemctl list-timers',                      note:'all active systemd timers'},
+    {cmd:'sysctl -a | grep <key>',                     note:'kernel parameter lookup'},
+    {cmd:'sysctl -p',                                  note:'reload sysctl.conf'},
+  ]},
+];
+
+
+function renderQR() {
+  document.getElementById('qr-grid').innerHTML = QR_DATA.map((cat) => `
+    <div class="qr-card">
+      <div class="qr-card-header" style="background:${cat.color}">
+        <span class="qr-cat-icon">${cat.icon}</span>
+        <span class="qr-cat-label">${cat.cat}</span>
+      </div>
+      <div class="qr-cmd-list">
+        ${cat.cmds.map(c => `
+          <div class="qr-cmd-row">
+            <code class="qr-cmd">${c.cmd}</code><span class="qr-note">${c.note}</span>
+          </div>`).join('')}
+      </div>
+    </div>`).join('');
+}
+
+renderQR();
+
+
+function renderCards(filter) {
+  const list = filter === 'all' ? SCENARIOS : SCENARIOS.filter(s => s.category === filter);
+  document.getElementById('count-label').textContent = list.length + ' total';
+  document.getElementById('scenario-grid').innerHTML = list.map(s => `
+    <a class="scenario-card" href="scenarios/${s.id}.html">
+      <div class="card-header">
+        <div class="card-icon" style="background:${s.iconBg}">${s.icon}</div>
+        <div class="card-meta">
+          <div class="card-title">${s.title}</div>
+          <div class="card-tag">${s.category} · 5 steps</div>
+        </div>
+      </div>
+      <div class="card-commands">
+        ${s.commands.slice(0,4).map(c => `<span class="cmd-pill">${c}</span>`).join('')}
+      </div>
+      <div class="card-cta">
+        <span>Walk through scenario</span>
+        <span class="cta-arrow">→</span>
+      </div>
+    </a>
+  `).join('');
+}
+
+document.querySelectorAll('.filter-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    renderCards(btn.dataset.filter);
+  });
+});
+
+renderCards('all');
+
+marked.setOptions({ gfm: true, breaks: false });
+const theoryEl = document.getElementById('theory-content');
+fetch('theory.md')
+  .then((r) => {
+    if (!r.ok) throw new Error(r.status + ' ' + r.statusText);
+    return r.text();
+  })
+  .then((md) => {
+    theoryEl.innerHTML = marked.parse(md);
+    theoryEl.removeAttribute('aria-busy');
+  })
+  .catch((err) => {
+    const msg = String(err.message || err)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+    theoryEl.innerHTML =
+      '<p class="theory-error">Could not load <code>theory.md</code>. Serve this site over HTTP(S) (e.g. <code>npx serve</code>) so the file can be fetched. ' +
+      msg +
+      '</p>';
+    theoryEl.removeAttribute('aria-busy');
+  });
+</script>
+</body>
+</html>

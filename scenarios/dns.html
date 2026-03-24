@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DNS resolution broken &mdash; Linux Troubleshooting Guide</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header>
+  <a href="/" class="logo"><div class="logo-mark">LT</div>Linux<span>Troubleshooting</span></a>
+  <nav><a class="nav-back" href="/">&#8592; All scenarios</a></nav>
+</header>
+<div class="scenario-page">
+  <div class="scenario-page-header">
+    <div class="scenario-page-icon" style="background:rgba(46,196,182,.15)">🌐</div>
+    <div>
+      <div class="scenario-page-title">DNS resolution broken</div>
+      <div class="scenario-page-tag">network &middot; 5 steps &middot; Ubuntu / AWS EC2</div>
+    </div>
+  </div>
+  <div class="stepper-progress"><div class="sp active" onclick="goStep(0)"></div><div class="sp" onclick="goStep(1)"></div><div class="sp" onclick="goStep(2)"></div><div class="sp" onclick="goStep(3)"></div><div class="sp" onclick="goStep(4)"></div></div>
+  <div id="steps"><div class="step-panel visible" id="step-0"><span class="step-badge sb-investigate">Step 1 — Understand</span><div class="step-title">Separate DNS failure from network failure</div><div class="step-subtitle">If IP works but hostname fails, the problem is purely DNS.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">This one test tells you everything — run it first.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Test IP connectivity then hostname resolution</div><div class="term"><span class="t-p">$ </span><span class="t-c">ping -c 2 8.8.8.8</span>
+<span class="t-ok">2 packets received</span><span class="t-cm">  ← IP works fine</span>
+
+<span class="t-p">$ </span><span class="t-c">ping -c 2 google.com</span>
+<span class="t-e"><span class="t-h">Temporary failure in name resolution</span></span><span class="t-cm">  ← DNS broken</span></div></div><div class="sub-step"><div class="sub-step-title">Check /etc/resolv.conf immediately</div><div class="term"><span class="t-p">$ </span><span class="t-c">cat /etc/resolv.conf</span>
+<span class="t-e"><span class="t-h">nameserver 192.168.1.999</span></span><span class="t-cm">  ← invalid IP address</span></div><div class="info-box">This is often the entire diagnosis. A bad nameserver in resolv.conf explains the failure.</div></div></div><div class="tip-box">"IP works but hostname fails — this is DNS only. No need to investigate routing or firewall."</div></div><div class="step-panel" id="step-1"><span class="step-badge sb-diagnose">Step 2 — Check logs</span><div class="step-title">Confirm with dig and check resolver logs</div><div class="step-subtitle">Use dig to isolate whether the problem is local config or the upstream DNS server.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">dig @8.8.8.8 bypasses your local resolver completely.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Test DNS directly and bypass local config</div><div class="term"><span class="t-p">$ </span><span class="t-c">dig google.com</span>
+<span class="t-e">;; connection timed out; no servers could be reached</span>
+
+<span class="t-p">$ </span><span class="t-c">dig @8.8.8.8 google.com</span>
+<span class="t-ok">google.com.  299  IN  A  142.250.74.46</span></div><div class="info-box">dig @8.8.8.8 works = internet DNS is reachable. The fault is local config only.</div></div><div class="sub-step"><div class="sub-step-title">Check systemd-resolved logs</div><div class="term"><span class="t-p">$ </span><span class="t-c">journalctl -u systemd-resolved -n 20</span>
+<span class="t-e">systemd-resolved: <span class="t-h">Server 192.168.1.999 does not respond</span></span>
+<span class="t-e">systemd-resolved: All configured DNS servers are not responding</span></div></div></div></div><div class="step-panel" id="step-2"><span class="step-badge sb-diagnose">Step 3 — Find root cause</span><div class="step-title">Check who manages resolv.conf</div><div class="step-subtitle">On Ubuntu, /etc/resolv.conf is usually a symlink managed by systemd-resolved.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">Editing the symlink directly will be overwritten. Fix the source config.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Check if resolv.conf is a symlink</div><div class="term"><span class="t-p">$ </span><span class="t-c">ls -la /etc/resolv.conf</span>
+<span class="t-w">lrwxrwxrwx  /etc/resolv.conf -> <span class="t-h">/run/systemd/resolve/stub-resolv.conf</span></span>
+<span class="t-cm">  ← symlink = managed by systemd-resolved</span>
+<span class="t-cm">  ← edit /etc/systemd/resolved.conf instead</span></div></div><div class="sub-step"><div class="sub-step-title">Check the persistent config for the bad nameserver</div><div class="term"><span class="t-p">$ </span><span class="t-c">cat /etc/systemd/resolved.conf</span>
+<span class="t-e">[Time]</span>
+<span class="t-e">DNS=<span class="t-h">192.168.1.999</span></span><span class="t-cm">  ← the bad IP is set here</span></div></div></div></div><div class="step-panel" id="step-3"><span class="step-badge sb-fix">Step 4 — Fix</span><div class="step-title">Set correct nameserver in the right place</div><div class="step-subtitle">On AWS, the VPC DNS resolver is 169.254.169.253.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">Fix the persistent config, not the runtime symlink.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Update resolved.conf with a working nameserver</div><div class="term"><span class="t-p">$ </span><span class="t-c">cp /etc/systemd/resolved.conf /etc/systemd/resolved.conf.bak</span>
+<span class="t-p">$ </span><span class="t-c">nano /etc/systemd/resolved.conf</span>
+<span class="t-cm"># Set:</span>
+<span class="t-ok">DNS=169.254.169.253</span>
+<span class="t-ok">FallbackDNS=8.8.8.8</span>
+
+<span class="t-p">$ </span><span class="t-c">systemctl restart systemd-resolved</span></div></div></div><div class="info-box">On AWS EC2: 169.254.169.253 is the VPC DNS resolver. It resolves both public hostnames and internal .ec2.internal names. 8.8.8.8 alone will not resolve internal AWS service endpoints.</div></div><div class="step-panel" id="step-4"><span class="step-badge sb-verify">Step 5 — Verify</span><div class="step-title">Confirm DNS resolves</div><div class="step-subtitle">Test public and AWS-internal hostnames.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">Both should resolve successfully.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Confirm DNS is working</div><div class="term"><span class="t-p">$ </span><span class="t-c">dig google.com +short</span>
+<span class="t-ok">142.250.74.46</span>
+
+<span class="t-p">$ </span><span class="t-c">resolvectl status</span>
+<span class="t-ok">DNS Servers: <span class="t-h">169.254.169.253</span></span>
+<span class="t-ok">NTP synchronized: yes</span>
+
+<span class="t-p">$ </span><span class="t-c">ping -c 2 google.com</span>
+<span class="t-ok">2 received, 0% packet loss</span></div></div></div><div class="say-box"><div class="say-lbl">Closing summary</div><div class="say-txt">"DNS fully restored. Root cause: bad nameserver IP 192.168.1.999 in /etc/systemd/resolved.conf. Fixed to AWS VPC resolver 169.254.169.253 with 8.8.8.8 as fallback."</div></div></div></div>
+  <div class="step-nav">
+    <button id="btn-prev" onclick="prevStep()" disabled>&#8592; Back</button>
+    <span class="step-counter" id="counter">1 / 5</span>
+    <button id="btn-next" class="primary" onclick="nextStep()">Next &#8594;</button>
+  </div>
+  <div class="scenario-nav"><a class="prev" href="cpu.html"><span>&#8592;</span><div><div class="sn-hint">Previous</div><div class="sn-label">High CPU / memory usage</div></div></a><a class="next" href="tls.html"><div><div class="sn-hint">Next</div><div class="sn-label">Certificate expired / TLS errors</div></div><span>&#8594;</span></a></div>
+</div>
+<footer>
+  <div>Linux Troubleshooting Guide &mdash; Ubuntu / AWS EC2</div>
+  <div>Scenario 6 of 20</div>
+</footer>
+<script>
+const TOTAL=5;let cur=0;
+function goStep(n){document.getElementById('step-'+cur).classList.remove('visible');cur=n;document.getElementById('step-'+cur).classList.add('visible');upd();window.scrollTo({top:0,behavior:'smooth'});}
+function nextStep(){if(cur<TOTAL-1)goStep(cur+1);}
+function prevStep(){if(cur>0)goStep(cur-1);}
+function upd(){
+  document.querySelectorAll('.sp').forEach((b,i)=>{b.classList.remove('active','done');if(i<cur)b.classList.add('done');else if(i===cur)b.classList.add('active');});
+  document.getElementById('counter').textContent=(cur+1)+' / '+TOTAL;
+  document.getElementById('btn-prev').disabled=cur===0;
+  const nb=document.getElementById('btn-next');
+  if(cur===TOTAL-1){nb.textContent='Done ✓';nb.classList.remove('primary');}else{nb.textContent='Next →';nb.classList.add('primary');}
+}
+upd();
+</script>
+</body>
+</html>

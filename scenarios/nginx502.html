@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>502 Bad Gateway — Nginx reverse proxy &mdash; Linux Troubleshooting Guide</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header>
+  <a href="/" class="logo"><div class="logo-mark">LT</div>Linux<span>Troubleshooting</span></a>
+  <nav><a class="nav-back" href="/">&#8592; All scenarios</a></nav>
+</header>
+<div class="scenario-page">
+  <div class="scenario-page-header">
+    <div class="scenario-page-icon" style="background:rgba(240,92,92,.15)">🔀</div>
+    <div>
+      <div class="scenario-page-title">502 Bad Gateway — Nginx reverse proxy</div>
+      <div class="scenario-page-tag">network &middot; 5 steps &middot; Ubuntu / AWS EC2</div>
+    </div>
+  </div>
+  <div class="stepper-progress"><div class="sp active" onclick="goStep(0)"></div><div class="sp" onclick="goStep(1)"></div><div class="sp" onclick="goStep(2)"></div><div class="sp" onclick="goStep(3)"></div><div class="sp" onclick="goStep(4)"></div></div>
+  <div id="steps"><div class="step-panel visible" id="step-0"><span class="step-badge sb-investigate">Step 1 — Understand</span><div class="step-title">Confirm the 502 and read nginx error log</div><div class="step-subtitle">502 means nginx is running fine but cannot reach the upstream app.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt">nginx is not the problem. The upstream application is.</div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Confirm the 502</div><div class="term"><span class="t-p">$ </span><span class="t-c">curl -I http://localhost</span>
+<span class="t-e">HTTP/1.1 <span class="t-h">502 Bad Gateway</span></span>
+
+<span class="t-p">$ </span><span class="t-c">systemctl status nginx</span>
+<span class="t-ok">Active: active (running)</span><span class="t-cm">  ← nginx is fine</span></div></div><div class="sub-step"><div class="sub-step-title">Read the nginx error log for the upstream error</div><div class="term"><span class="t-p">$ </span><span class="t-c">tail -20 /var/log/nginx/error.log</span>
+<span class="t-e">connect() failed (111: <span class="t-h">Connection refused</span>) while connecting to upstream</span>
+<span class="t-e">upstream: "<span class="t-h">http://127.0.0.1:8000</span>"</span></div><div class="look-box"><div class="look-lbl">502 error messages</div><div class="look-item"><span class="look-dot" style="background:#f05c5c"></span>Connection refused = upstream app is not running or wrong port</div><div class="look-item"><span class="look-dot" style="background:#f0a04a"></span>no live upstreams = all upstream servers in the pool are down</div><div class="look-item"><span class="look-dot" style="background:#4f8ef7"></span>Connection refused to a Unix socket = socket file missing</div></div></div></div><div class="tip-box">"nginx error log tells you the exact upstream it tried and why it failed. Read it before checking anything else."</div></div><div class="step-panel" id="step-1"><span class="step-badge sb-diagnose">Step 2 — Check logs</span><div class="step-title">Check the upstream app status and logs</div><div class="step-subtitle">Find out why the upstream app is not responding.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Check if the upstream app is running</div><div class="term"><span class="t-p">$ </span><span class="t-c">systemctl status gunicorn</span>
+<span class="t-e">Active: <span class="t-h">failed</span> (Result: exit-code)</span>
+<span class="t-e">gunicorn: <span class="t-h">ModuleNotFoundError: No module named 'app'</span></span></div></div><div class="sub-step"><div class="sub-step-title">Check what is actually listening on the upstream port</div><div class="term"><span class="t-p">$ </span><span class="t-c">ss -tlnp | grep 8000</span>
+<span class="t-e"><span class="t-h">(no output)</span></span><span class="t-cm">  ← nothing on 8000</span>
+
+<span class="t-p">$ </span><span class="t-c">ss -tlnp | grep LISTEN | grep -v sshd</span>
+<span class="t-ok">LISTEN  127.0.0.1:<span class="t-h">8080</span>  (gunicorn)</span><span class="t-cm">  ← app is on 8080, nginx expects 8000!</span></div></div></div><div class="tip-box">"A port mismatch between nginx proxy_pass and where the app is actually listening is one of the most common 502 causes."</div></div><div class="step-panel" id="step-2"><span class="step-badge sb-diagnose">Step 3 — Find root cause</span><div class="step-title">Confirm the proxy_pass address</div><div class="step-subtitle">Verify what nginx is configured to connect to.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Check what nginx is proxying to</div><div class="term"><span class="t-p">$ </span><span class="t-c">grep -r "proxy_pass" /etc/nginx/</span>
+<span class="t-o">proxy_pass <span class="t-h">http://127.0.0.1:8000</span>;</span></div></div><div class="sub-step"><div class="sub-step-title">Test the upstream directly</div><div class="term"><span class="t-p">$ </span><span class="t-c">curl -s http://127.0.0.1:8000/health</span>
+<span class="t-e">curl: (7) Failed to connect — Connection refused</span>
+
+<span class="t-p">$ </span><span class="t-c">curl -s http://127.0.0.1:8080/health</span>
+<span class="t-ok">{"status":"ok"}</span><span class="t-cm">  ← works on 8080</span></div></div></div></div><div class="step-panel" id="step-3"><span class="step-badge sb-fix">Step 4 — Fix</span><div class="step-title">Fix the app or the proxy_pass address</div><div class="step-subtitle">Fix the app if it is down, fix the port in nginx config if it is a mismatch.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Restart the app after fixing its error</div><div class="term"><span class="t-p">$ </span><span class="t-c">pip install -r requirements.txt --break-system-packages</span>
+<span class="t-p">$ </span><span class="t-c">systemctl restart gunicorn</span>
+<span class="t-ok">Active: active (running)</span></div></div><div class="sub-step"><div class="sub-step-title">Fix proxy_pass if there is a port mismatch</div><div class="term"><span class="t-p">$ </span><span class="t-c">nano /etc/nginx/sites-enabled/myapp</span>
+<span class="t-cm"># Change:</span>
+<span class="t-e">proxy_pass http://127.0.0.1:8000;</span>
+<span class="t-cm"># To:</span>
+<span class="t-ok">proxy_pass http://127.0.0.1:8080;</span>
+
+<span class="t-p">$ </span><span class="t-c">nginx -t && systemctl reload nginx</span></div></div></div></div><div class="step-panel" id="step-4"><span class="step-badge sb-verify">Step 5 — Verify</span><div class="step-title">Confirm the proxy chain is working</div><div class="step-subtitle">Test the upstream directly, then through nginx.</div><div class="say-box"><div class="say-lbl">Approach</div><div class="say-txt"></div></div><div class="sub-steps"><div class="sub-step"><div class="sub-step-title">Test upstream directly then through nginx</div><div class="term"><span class="t-p">$ </span><span class="t-c">curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8080/health</span>
+<span class="t-ok">200</span><span class="t-cm">  ← upstream healthy</span>
+
+<span class="t-p">$ </span><span class="t-c">curl -s -o /dev/null -w "%{http_code}" http://localhost</span>
+<span class="t-ok">200</span><span class="t-cm">  ← proxy chain working</span>
+
+<span class="t-p">$ </span><span class="t-c">tail -5 /var/log/nginx/error.log</span>
+<span class="t-ok">(no new errors)</span></div></div></div><div class="say-box"><div class="say-lbl">Closing summary</div><div class="say-txt">"HTTP 200 through nginx. Root cause: gunicorn was failing to start (missing module), and nginx proxy_pass was pointing at the wrong port. Fixed both."</div></div></div></div>
+  <div class="step-nav">
+    <button id="btn-prev" onclick="prevStep()" disabled>&#8592; Back</button>
+    <span class="step-counter" id="counter">1 / 5</span>
+    <button id="btn-next" class="primary" onclick="nextStep()">Next &#8594;</button>
+  </div>
+  <div class="scenario-nav"><a class="prev" href="zombie.html"><span>&#8592;</span><div><div class="sn-hint">Previous</div><div class="sn-label">Zombie processes</div></div></a><a class="next" href="fdlimits.html"><div><div class="sn-hint">Next</div><div class="sn-label">File descriptor limits exhausted</div></div><span>&#8594;</span></a></div>
+</div>
+<footer>
+  <div>Linux Troubleshooting Guide &mdash; Ubuntu / AWS EC2</div>
+  <div>Scenario 11 of 20</div>
+</footer>
+<script>
+const TOTAL=5;let cur=0;
+function goStep(n){document.getElementById('step-'+cur).classList.remove('visible');cur=n;document.getElementById('step-'+cur).classList.add('visible');upd();window.scrollTo({top:0,behavior:'smooth'});}
+function nextStep(){if(cur<TOTAL-1)goStep(cur+1);}
+function prevStep(){if(cur>0)goStep(cur-1);}
+function upd(){
+  document.querySelectorAll('.sp').forEach((b,i)=>{b.classList.remove('active','done');if(i<cur)b.classList.add('done');else if(i===cur)b.classList.add('active');});
+  document.getElementById('counter').textContent=(cur+1)+' / '+TOTAL;
+  document.getElementById('btn-prev').disabled=cur===0;
+  const nb=document.getElementById('btn-next');
+  if(cur===TOTAL-1){nb.textContent='Done ✓';nb.classList.remove('primary');}else{nb.textContent='Next →';nb.classList.add('primary');}
+}
+upd();
+</script>
+</body>
+</html>
