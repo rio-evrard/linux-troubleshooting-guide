@@ -171,6 +171,8 @@ const QR_DATA = [
     {cmd:'openssl x509 -in /etc/ssl/certs/example.com.crt -noout -dates', note:'check cert file on disk'},
     {cmd:'openssl s_client -connect host:443 2>/dev/null | openssl x509 -noout -dates', note:'check live cert expiry'},
     {cmd:'certbot certificates',                       note:'all certs + expiry + renewal status'},
+    {cmd:'systemctl status certbot.timer',             note:'check whether cert timer is active'},
+    {cmd:'ls /etc/letsencrypt/renewal-hooks/deploy/',  note:'check if a deploy hook exists to reload server'},
   ]},
   { cat:'Docker', icon:'🐳', color:'rgba(55,138,221,.12)', cmds:[
     {cmd:'docker ps -a',                               note:'all containers incl. stopped'},
