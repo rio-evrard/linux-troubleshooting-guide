@@ -168,6 +168,7 @@ const QR_DATA = [
     {cmd:'last reboot',                                note:'reboot history'},
     {cmd:'who -b',                                     note:'last system boot time'},
     {cmd:'timedatectl',                                note:'clock, timezone, NTP sync status'},
+    {cmd:'openssl x509 -in /etc/ssl/certs/example.com.crt -noout -dates', note:'check cert file on disk'},
     {cmd:'openssl s_client -connect host:443 2>/dev/null | openssl x509 -noout -dates', note:'check live cert expiry'},
     {cmd:'certbot certificates',                       note:'all certs + expiry + renewal status'},
   ]},
